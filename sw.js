@@ -1,5 +1,5 @@
 /* Offline support: app files are refreshed in the background, samples are cached forever once loaded. */
-const V = 'humbox-v2.3';
+const V = 'humbox-v2.4';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/sound.js', 'js/band.js', 'js/worklet.js', 'manifest.json', 'icon-180.png', 'samples/manifest.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

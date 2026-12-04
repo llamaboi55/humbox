@@ -25,20 +25,28 @@ const ICON = {
   Bass: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3fe0c5" stroke-width="2" stroke-linecap="round"><path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/></svg>',
   Synth: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3fe0c5" stroke-width="2" stroke-linejoin="round"><path d="M3 17V7l5 10V7l5 10V7l5 10V7"/></svg>',
 };
-const DEF = { v: 3, setup: false, pro: false, autoKey: true, bandStyle: 'pop', trigOn: true, pitchOn: true, gain: 1.5, gate: -52, sens: 0.65, strict: 0.5, win: 12, trigHold: 90,
+const DEF = { v: 4, autotune: true, tuneStrength: 0.8, setup: false, pro: false, autoKey: true, bandStyle: 'pop', trigOn: true, pitchOn: true, gain: 1.5, gate: -52, sens: 0.65, strict: 0.5, win: 12, trigHold: 90,
   key: 0, scale: 'Major', mute: [], octave: 0, lo: 28, hi: 100, clar: 0.75, stick: 0.4, release: 40, bend: 'off', bendRange: 2, retrig: true,
   chords: false, chordType: 'triad', voicing: 'close', bass: false, inst: 'piano', kit: 'TR-808', instVol: 0.9, drumVol: 0.9, rev: 0.22, del: 0, internal: true, monitor: 0,
   pads: [['Kick', 'kick', 36], ['Snare', 'snare', 38], ['Hi-hat', 'hhc', 42], ['Open hat', 'hho', 46], ['Clap', 'clap', 39], ['Tom', 'tomlo', 45], ['Rim', 'rim', 37], ['Crash', 'crash', 49]].map(([name, slot, note]) => ({ name, slot, note, fixedVel: false })),
   cc: [[true, 11], [true, 74], [false, 71], [false, 1], [false, 2]].map(([on, num]) => ({ on, num, target: 'none' })),
-  midiOut: '', pitchCh: 1, drumCh: 10, bpm: 90, bars: 2, metro: true, countIn: true, quant: true, latency: 10 };
+  midiOut: '', pitchCh: 1, drumCh: 10, bpm: 90, bars: 2, metro: true, countIn: true, quant: false, latency: 10 };
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
 let S = Object.assign(structuredClone(DEF), store.get('humbox2.s') || {});
 if (S.v < 3) { S.v = 3; S.sens = 0.65; S.gate = Math.min(S.gate, -48); }
+if (S.v < 4) { S.v = 4; S.quant = false; S.autotune = true; }
 let TS = store.get('humbox2.t'); if (!Array.isArray(TS) || TS.length !== 9) TS = Array.from({ length: 9 }, () => []);
 let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { store.set('humbox2.s', S); store.set('humbox2.t', TS); }, 250); };
 const toastEl = $('#toast'); let toastT; function toast(msg, ms = 2600) { toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => toastEl.hidden = true, ms); }
 
 /* ================= audio ================= */
+let studio = null;
+function applyStudio() { // studio sound: low-cut, presence, air, glue compression, limiter
+  if (!studio) return; const on = S.autotune, t = ac.currentTime, set = (prm, v) => prm.setTargetAtTime(v, t, 0.05);
+  set(studio.hp.frequency, on ? 38 : 10); set(studio.pres.gain, on ? 2.5 : 0); set(studio.air.gain, on ? 2.5 : 0); set(studio.make.gain, on ? 1.35 : 1);
+  studio.glue.threshold.value = on ? -18 : 0; studio.glue.ratio.value = on ? 2.5 : 1; studio.glue.attack.value = 0.02; studio.glue.release.value = 0.2;
+  comp.threshold.value = on ? -3 : -9; comp.ratio.value = on ? 20 : 5;
+}
 let ac = null, node = null, inGain = null, stream = null, micOn = false, comp = null, outGain = null, recDest = null, starting = null;
 const player = HBSound.player;
 async function buildContext() {
@@ -46,14 +54,17 @@ async function buildContext() {
   ac = new AC({ latencyHint: 'interactive' });              // created after the mic opens: avoids iPad Safari's sample-rate distortion bug
   if (ac.state !== 'running') await ac.resume();
   if (!ac.audioWorklet) throw new Error('This browser has no AudioWorklet. Update iPadOS/Safari or use Chrome.');
-  await ac.audioWorklet.addModule('js/worklet.js?v=4');
+  await ac.audioWorklet.addModule('js/worklet.js?v=5');
   node = new AudioWorkletNode(ac, 'humbox', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
   inGain = ac.createGain(); inGain.gain.value = S.gain; inGain.connect(node);
-  comp = ac.createDynamicsCompressor(); comp.threshold.value = -9; comp.knee.value = 8; comp.ratio.value = 5; comp.attack.value = 0.002; comp.release.value = 0.15;
-  outGain = ac.createGain(); comp.connect(outGain).connect(ac.destination);
+  comp = ac.createDynamicsCompressor(); comp.knee.value = 6; comp.attack.value = 0.002; comp.release.value = 0.15;   // final limiter
+  studio = { pre: ac.createGain(), hp: ac.createBiquadFilter(), pres: ac.createBiquadFilter(), air: ac.createBiquadFilter(), glue: ac.createDynamicsCompressor(), make: ac.createGain() };
+  studio.hp.type = 'highpass'; studio.pres.type = 'peaking'; studio.pres.frequency.value = 3200; studio.pres.Q.value = 0.8; studio.air.type = 'highshelf'; studio.air.frequency.value = 9500;
+  studio.pre.connect(studio.hp).connect(studio.pres).connect(studio.air).connect(studio.glue).connect(studio.make).connect(comp);
+  outGain = ac.createGain(); comp.connect(outGain).connect(ac.destination); applyStudio();
   try { recDest = ac.createMediaStreamDestination(); outGain.connect(recDest); } catch (e) { recDest = null; }
-  HBSound.init(ac, comp);
-  const dg = ac.createGain(); node.connect(dg).connect(comp);
+  HBSound.init(ac, studio.pre);
+  const dg = ac.createGain(); node.connect(dg).connect(studio.pre);
   node.port.onmessage = e => onWorklet(e.data);
   sendParams(); sendTrain(); applySound();
   loadKit(S.kit); setInstrument(S.inst, true);
@@ -241,13 +252,23 @@ function finishRec(manual) {
   evs.sort((a, b) => a.t - b.t || (a.type === 'off' ? -1 : 1));
   const hasNotes = evs.some(e => e.type === 'on'), hasDrums = evs.some(e => e.type === 'trig');
   const info = HBSound.byKey[r.inst];
-  const layer = { id: L.nextId++, events: evs, inst: r.inst, len: end, free: !len, from: len ? r.start + len : Infinity, muted: false,
+  const layer = { id: L.nextId++, raw: evs, events: evs, chords: r.chords, inst: r.inst, len: end, free: !len, from: len ? r.start + len : Infinity, muted: false,
     name: hasNotes && hasDrums ? info.label + ' + drums' : hasNotes ? info.label : 'Drums', color: hasNotes ? '#3fe0c5' : '#ff6b4a', player: HBSound.createPlayer() };
   layer.player.set(r.inst); layer.player.poly = r.chords || !info.mono;
-  L.layers.push(layer);
+  L.layers.push(layer); tuneLayer(layer);
   if (hasNotes && listeningForKey()) { const k = HBBand.detectKey(notesOf(layer)); lockKey(k.key, k.minor, 'from your melody'); }
   if (!len) { L.playing = false; stopTimer(); }
   renderLayers(); renderTop();
+}
+function tuneLayer(l) { // the Autotune switch: play/export the polished version, keep the raw take for Off
+  if (!l.raw || l.band) return;
+  if (!S.autotune) { l.events = l.raw; return; }
+  const info = HBSound.byKey[l.inst] || {}, len = l.free ? null : loopLen();
+  l.events = HBBand.polish(l.raw, { len, bpm: S.bpm, key: S.key, scale: SCALES[S.scale], strength: S.tuneStrength, legato: !!info.mono && !l.chords, melody: !l.chords });
+}
+function setAutotune(on) {
+  S.autotune = on; save(); for (const l of L.layers) { l.player.allOff(); tuneLayer(l); } applyStudio(); renderTop();
+  toast(on ? 'Autotune on: notes snapped to the key and the beat, blips cleaned up, studio sound' : 'Autotune off: your raw take', 2600);
 }
 function quantize(evs, len) { // snap note starts and hits to 1/16, keep note lengths
   const g = 60 / S.bpm / 4, shift = new Map();
@@ -381,6 +402,7 @@ function renderTop() {
   $('#bpmBtn').textContent = S.bpm + ' BPM'; $('#metroBtn').innerHTML = ICON.metro; $('#metroBtn').classList.toggle('on-acc', S.metro);
   $('#playBtn').innerHTML = L.playing ? ICON.stop : ICON.play; $('#setBtn').innerHTML = ICON.gear;
   const r = $('#recBtn'); r.classList.toggle('on', !!L.rec && ac && ac.currentTime >= L.rec.start); r.classList.toggle('wait', !!L.rec && !(ac && ac.currentTime >= L.rec.start));
+  const at = $('#tuneBtn'); if (at) { at.classList.toggle('on', S.autotune); at.setAttribute('aria-pressed', S.autotune); at.querySelector('span').textContent = S.autotune ? 'On' : 'Off'; }
   $('#undoBtn').disabled = !L.layers.length;
   $('#barsSeg').innerHTML = ['free', 1, 2, 4, 8].map(b => `<button data-b="${b}" class="${S.bars === b ? 'sel' : ''}">${b === 'free' ? 'Free' : b + (b === 1 ? ' bar' : ' bars')}</button>`).join('');
 }
@@ -510,6 +532,7 @@ function renderSheet() {
       <div class="row"><label>Chord type</label><select data-sel="chordType">${[['triad', 'Triads'], ['seventh', '7ths'], ['add9', 'Add 9'], ['sus2', 'Sus 2'], ['sus4', 'Sus 4'], ['power', 'Power'], ['octave', 'Octaves']].map(([v, l]) => `<option value="${v}" ${S.chordType === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="row"><label>Chord voicing</label><select data-sel="voicing">${[['close', 'Close'], ['open', 'Open'], ['low', 'Low']].map(([v, l]) => `<option value="${v}" ${S.voicing === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="row"><label>Add bass note to chords</label>${sw('bass', S.bass)}</div>
+      <h4>Autotune</h4><div class="row"><label>Autotune switch</label>${sw('autotune', S.autotune)}</div><div class="row"><label>How hard it corrects</label><div class="seg">${[[0.5, 'Light'], [0.8, 'Medium'], [1, 'Strong']].map(([v, l]) => `<button data-tune="${v}" class="${S.tuneStrength === v ? 'sel' : ''}">${l}</button>`).join('')}</div></div>
       <h4>Sound</h4><div class="row"><label>Built-in sounds (turn off when using a DAW)</label>${sw('internal', S.internal)}</div>
       ${range('instVol', 'Instrument volume', 0, 1.5, 0.01, S.instVol, FMT.pct)}${range('drumVol', 'Drum volume', 0, 1.5, 0.01, S.drumVol, FMT.pct)}
       ${range('rev', 'Reverb', 0, 1, 0.01, S.rev, FMT.pct)}${range('del', 'Echo', 0, 0.8, 0.01, S.del, FMT.pct)}
@@ -539,6 +562,8 @@ card.addEventListener('click', async e => {
   if (d.key) { S.key = +d.key; S.mute = []; S.autoKey = false; keyLock = true; afterPitchChange(); renderSheet(); return; }
   if (d.scale) { S.scale = d.scale; S.mute = []; S.autoKey = false; keyLock = true; afterPitchChange(); renderSheet(); return; }
   if (d.bpm) { setBpm(S.bpm + +d.bpm); renderSheet(); return; }
+  if (d.tune) { S.tuneStrength = +d.tune; save(); for (const l of L.layers) { l.player.allOff(); tuneLayer(l); } renderSheet(); return; }
+  if (d.sw === 'autotune') { setAutotune(!S.autotune); renderSheet(); return; }
   if (d.style) { S.bandStyle = d.style; save(); renderSheet(); return; }
   if (d.part) { bandParts[d.part] = !bandParts[d.part]; renderSheet(); return; }
   if (d.win) { S.win = +d.win; save(); sendParams(); renderSheet(); return; }
@@ -589,7 +614,7 @@ function autoGate(cb) {
   setTimeout(() => { clearInterval(id); vals.sort((a, b) => a - b); const p50 = vals[Math.floor(vals.length * .5)] ?? -70; S.gate = clamp(Math.round(p50 + 6), -78, -38); save(); sendParams(); if (sheetKind === 'settings') renderSheet(); toast(`Noise gate set to ${S.gate} dB`); cb && cb(); }, 2000);
 }
 function setBpm(v) { S.bpm = clamp(v, 40, 220); save(); applySound(); renderTop(); }
-function afterPitchChange() { save(); sendParams(); liveAllOff(); renderPitch(); }
+function afterPitchChange() { save(); sendParams(); liveAllOff(); renderPitch(); for (const l of L.layers) if (!l.band) { l.player.allOff(); tuneLayer(l); } }
 
 /* ================= setup wizard ================= */
 let wiz = 0, wizState = {};
@@ -645,6 +670,7 @@ $('#barsSeg').addEventListener('click', e => { const b = e.target.closest('butto
   if (L.layers.length) { toast('Clear the loop (Undo all layers) to change its length.'); return; } S.bars = v; save(); renderTop(); });
 $('#layers').addEventListener('click', e => { const b = e.target.closest('.layer'); if (!b) return; const l = L.layers.find(x => x.id === +b.dataset.l); if (!l) return; l.muted = !l.muted; if (l.muted) l.player.allOff(); renderLayers(); });
 $('#undoBtn').onclick = () => { const l = L.layers.pop(); if (l) l.player.allOff(); if (!L.layers.length && L.playing && !L.rec) stopLoop(); renderLayers(); renderTop(); };
+$('#tuneBtn').onclick = () => setAutotune(!S.autotune);
 $('#beatBtn').onclick = () => openBand(true); $('#bandBtn').onclick = () => openBand(false);
 $('#exportBtn').onclick = exportMidi; $('#bounceBtn').onclick = bounce;
 $('#wheel').addEventListener('click', e => { const r = wheel.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2, R = Math.min(r.width, r.height) / 2; const d = Math.hypot(x, y); if (d < R * .6 || d > R) return;
@@ -658,5 +684,5 @@ renderAll(); requestAnimationFrame(frame);
 if (!window.isSecureContext) toast('Open Humbox over https (or localhost) so the mic can work.', 6000);
 if (!S.setup) openSheet('wizard');
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
-window.humbox = { makeBand, openBand, melodyNotes, get keyLock() { return keyLock; }, S, L, get UI() { return UI; }, buildMidi, chordFor, startAudio, TS };
+window.humbox = { setAutotune, makeBand, openBand, melodyNotes, get keyLock() { return keyLock; }, S, L, get UI() { return UI; }, buildMidi, chordFor, startAudio, TS };
 })();

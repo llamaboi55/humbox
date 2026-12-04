@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="css/app.css?v=4">
+<link rel="stylesheet" href="css/app.css?v=5">
 <title>Humbox — voice to music</title>
 </head>
 <body>
@@ -60,6 +60,7 @@
   <div class="lrow">
     <div class="seg" id="barsSeg"></div>
     <div class="layers" id="layers"><span class="empty-note">Tap ● and hum a melody — then tap <b>Add band</b> and Humbox plays chords, bass and drums that fit it. Can't beatbox? Tap <b>Add beat</b>.</span></div>
+    <button id="tuneBtn" class="tgl tune on" aria-pressed="true" title="Autotune: snaps your recordings to the key and beat and adds studio sound">✨ Autotune <span>On</span></button>
     <button id="beatBtn">Add beat</button>
     <button id="bandBtn" class="primary" style="min-height:44px">Add band</button>
     <button id="undoBtn" disabled>Undo</button>
@@ -72,8 +73,8 @@
 <div id="sheet" class="sheet" hidden><div class="card" id="card" role="dialog" aria-modal="true"></div></div>
 <div id="toast" class="toast" hidden></div>
 
-<script src="js/sound.js?v=4"></script>
-<script src="js/band.js?v=4"></script>
-<script src="js/app.js?v=4"></script>
+<script src="js/sound.js?v=5"></script>
+<script src="js/band.js?v=5"></script>
+<script src="js/app.js?v=5"></script>
 </body>
 </html>

@@ -8,6 +8,7 @@
 - **Auto key:** just hum. Humbox works out your key in a few seconds and snaps every note to it, so even shaky singing sounds in tune. No music theory needed.
 - **Add band:** record a melody loop, pick a style (Pop, Hip-hop, Lo-fi, EDM, Rock, Ballad), and Humbox writes chords, a bassline and drums that fit your melody. Chords are chosen by dynamic programming over the chords in your key, scoring how well each fits your notes plus common progressions. The idea is inspired by Microsoft Research's MySong.
 - **Add beat:** can't beatbox? One tap gives you a drum loop to hum over.
+- **✨ Autotune switch:** one on/off toggle. When it's on, your recordings snap to the key and the beat, stray blips and octave slips are cleaned up, loudness is evened out, pitch wobble is removed, and the mix gets studio sound (EQ, glue compression, limiter). When it's off, you hear your raw take. Light, Medium and Strong settings are in Settings.
 - **Easy mode** by default. MIDI out, expression controls and pitch bend live in Settings → Pro mode.
 
 ## What's inside

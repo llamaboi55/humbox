@@ -137,5 +137,50 @@
     if (style === 'rock' || style === 'edm') evs.push({ type: 'drum', slot: 'crash', vel: 100, t: 0 });
     return evs.sort((a, b) => a.t - b.t);
   }
-  root.HBBand = { STYLES, BEATS, MINORISH, harmonize, detectKey, generate, beatEvents, candidates };
+
+  /* ---------- Polish: the "make it sound better" pass over a recorded layer ----------
+   * strength 0.5 light / 0.8 medium / 1 strong. Re-snaps pitches to the scale, fixes octave slips,
+   * merges stutters, removes blips, pulls timing onto a 1/16 grid, tidies lengths, evens velocities,
+   * and (medium+) drops pitch-bend wobble so notes land dead-on like hard autotune. */
+  function polish(events, { len, bpm, key = 0, scale = [0, 2, 4, 5, 7, 9, 11], strength = 0.8, legato = false, melody = false }) {
+    const g = 60 / bpm / 4, s = strength, inS = n => scale.includes(((n - key) % 12 + 12) % 12);
+    const snapPitch = n => { if (inS(n)) return n; for (let d = 1; d < 7; d++) { if (inS(n - d)) return n - d; if (inS(n + d)) return n + d; } return n; };
+    const q = t => t + (Math.round(t / g) * g - t) * s;
+    // notes as objects
+    const notes = [], open = new Map();
+    for (const e of events) { if (e.type === 'on') open.set(e.n, { n: e.n, t: e.t, vel: e.vel, lg: e.lg }); else if (e.type === 'off' && open.has(e.n)) { const o = open.get(e.n); open.delete(e.n); o.d = Math.max(0.01, e.t - o.t); notes.push(o); } }
+    notes.sort((a, b) => a.t - b.t);
+    // group chord tones (starts within 30 ms) so they move together
+    const groups = []; for (const nt of notes) { const lg = groups[groups.length - 1]; if (!melody && lg && Math.abs(nt.t - lg.t) < 0.03) lg.notes.push(nt); else groups.push({ t: nt.t, notes: [nt] }); }
+    const mono = groups.every(gr => gr.notes.length === 1);
+    for (const gr of groups) for (const nt of gr.notes) nt.n = snapPitch(nt.n);
+    if (mono) { // octave slips: a note far from its neighbours jumps back by octaves
+      for (let i = 0; i < groups.length; i++) { const nb = groups.slice(Math.max(0, i - 2), i + 3).filter((_, k, a) => a[k] !== groups[i]).map(x => x.notes[0].n); if (nb.length < 2) continue;
+        const med = [...nb].sort((a, b) => a - b)[nb.length >> 1], nt = groups[i].notes[0]; if (Math.abs(nt.n - med) > 9) nt.n = snapPitch(nt.n + 12 * Math.round((med - nt.n) / 12)); }
+      // merge stutters: same pitch again after a tiny gap
+      for (let i = groups.length - 1; i > 0; i--) { const a = groups[i - 1].notes[0], b = groups[i].notes[0]; if (a.n === b.n && b.t - (a.t + a.d) < 0.06) { a.d = b.t + b.d - a.t; groups.splice(i, 1); } }
+      // blips: very short notes get absorbed by a neighbour (or dropped)
+      const minD = Math.min(0.09, g * 0.6);
+      for (let i = groups.length - 1; i >= 0; i--) { const nt = groups[i].notes[0]; if (nt.d >= minD) continue; const prev = groups[i - 1] && groups[i - 1].notes[0], next = groups[i + 1] && groups[i + 1].notes[0];
+        if (prev && nt.t - (prev.t + prev.d) < 0.06) { prev.d = Math.max(prev.d, nt.t + nt.d - prev.t); groups.splice(i, 1); } else if (next && next.t - (nt.t + nt.d) < 0.06) { next.d += next.t - nt.t; next.t = nt.t; groups[i + 1].t = nt.t; groups.splice(i, 1); } else if (nt.d < 0.045) groups.splice(i, 1); }
+    }
+    // timing + lengths
+    for (let i = 0; i < groups.length; i++) { const gr = groups[i], t0 = q(gr.t); for (const nt of gr.notes) { let end = q(nt.t + nt.d); if (end - t0 < g * 0.9) end = t0 + Math.max(g * 0.9, nt.d * (1 - s)); nt.t = t0; nt.d = end - t0; } gr.t = t0; }
+    for (let i = 0; i < groups.length - 1; i++) { const nx = groups[i + 1].t; for (const nt of groups[i].notes) { const end = nt.t + nt.d; if (mono && end > nx - 0.005) nt.d = Math.max(0.03, nx - 0.008 - nt.t); else if ((legato || mono) && nx - end < g * 1.5 && nx > end) nt.d = nx - 0.008 - nt.t; } }
+    // dynamics
+    const all = groups.flatMap(gr => gr.notes), mean = all.length ? all.reduce((a, b) => a + b.vel, 0) / all.length : 90;
+    for (const nt of all) { const beatPos = nt.t / (g * 4), onBeat = Math.abs(beatPos - Math.round(beatPos)) < 0.05; nt.vel = Math.max(45, Math.min(127, Math.round(mean + (nt.vel - mean) * (1 - 0.6 * s) + (onBeat ? 5 : 0)))); }
+    // drums
+    const hits = events.filter(e => e.type === 'trig' || e.type === 'drum').map(e => ({ ...e, t: q(e.t) })).sort((a, b) => a.t - b.t);
+    const keyOf = e => e.type === 'trig' ? 'p' + e.pad : 's' + e.slot, lastAt = {}, dmean = hits.length ? hits.reduce((a, b) => a + b.vel, 0) / hits.length : 100, kept = [];
+    for (const h of hits) { const k = keyOf(h); if (lastAt[k] != null && h.t - lastAt[k] < 0.06) continue; lastAt[k] = h.t; h.vel = Math.max(40, Math.min(127, Math.round(dmean + (h.vel - dmean) * (1 - 0.5 * s)))); kept.push(h); }
+    // rebuild events
+    const out = [];
+    const wrap = t => len ? ((t % len) + len) % len : Math.max(0, t);
+    for (const nt of all) { const t = wrap(nt.t); let end = t + nt.d; if (len && end >= len) end = len - 0.003; out.push({ type: 'on', n: nt.n, vel: nt.vel, t, lg: mono && legato ? 1 : 0 }, { type: 'off', n: nt.n, t: Math.max(t + 0.02, end), lg: mono && legato ? 1 : 0 }); }
+    for (const h of kept) out.push({ ...h, t: wrap(h.t) });
+    if (s < 0.7) for (const e of events) if (e.type === 'bend') out.push({ ...e });   // light keeps expression; medium/strong snap dead-on
+    return out.sort((a, b) => a.t - b.t || (a.type === 'off' ? -1 : 1));
+  }
+  root.HBBand = { STYLES, BEATS, MINORISH, harmonize, detectKey, generate, beatEvents, candidates, polish };
 })(typeof window !== 'undefined' ? window : globalThis);

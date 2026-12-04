@@ -116,3 +116,4 @@ svg{display:block}
 .easy .expr-panel,.easy #bendBtn{display:none}
 @media(min-width:700px){.easy .stage{grid-template-areas:"pitch pitch" "pads pads"}}
 @media(min-width:1050px){.easy .stage{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);grid-template-areas:"pads pitch"}}
+.tgl.tune.on{background:#2d2448;border-color:#7c62d6;color:#e4dbff}.tgl.tune::before{display:none}.tgl.tune span{font-weight:750;margin-left:4px}.tgl.tune.on span{color:#c4b5fd}
