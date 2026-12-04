@@ -168,6 +168,10 @@ class Humbox extends AudioWorkletProcessor {
     if (onset && trigOn && !this.pend) {
       this.pend = { start: this.t - n - 48, fired: false, peak: 0 };
     }
+    // training the "singing" class: smooth humming has no sharp onsets, so also grab a sample every ~300 ms while voiced
+    if (this.trainPad === VOICE && !this.pend && lvl > p.gate + 6 && this.lastClar > 0.7 && nowMs - (this.lastVoiceCap || 0) > 300) {
+      this.lastVoiceCap = nowMs; this.pend = { start: this.t - Math.round(23 * SR / 1000) - 1, fired: false, peak };
+    }
     if (this.pend) {
       const pd = this.pend, have = this.t - pd.start; pd.peak = Math.max(pd.peak, peak);
       const needFire = Math.round(p.win * SR / 1000), needAll = Math.round(23 * SR / 1000);

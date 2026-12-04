@@ -45,7 +45,7 @@ async function buildContext() {
   ac = new AC({ latencyHint: 'interactive' });              // created after the mic opens: avoids iPad Safari's sample-rate distortion bug
   if (ac.state !== 'running') await ac.resume();
   if (!ac.audioWorklet) throw new Error('This browser has no AudioWorklet. Update iPadOS/Safari or use Chrome.');
-  await ac.audioWorklet.addModule('js/worklet.js?v=2');
+  await ac.audioWorklet.addModule('js/worklet.js?v=3');
   node = new AudioWorkletNode(ac, 'humbox', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
   inGain = ac.createGain(); inGain.gain.value = S.gain; inGain.connect(node);
   comp = ac.createDynamicsCompressor(); comp.threshold.value = -9; comp.knee.value = 8; comp.ratio.value = 5; comp.attack.value = 0.002; comp.release.value = 0.15;
