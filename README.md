@@ -5,6 +5,9 @@
 **Use it:** https://llamaboi55.github.io/humbox/ (on iPad: open in Safari, then Share → Add to Home Screen)
 
 ## Made for people without an instrument
+- **Hum a song, hear it back:** tap ●, hum or sing your whole song (no click, no loop), and tap ● again. Humbox finds your tempo and key and plays the whole thing back on a real instrument with Autotune. Add band then follows your full song.
+- **Understands held vs short notes:** hold a note and it holds. "Du-du-du" gives separate notes. A note only restarts when your volume drops fast, the way a consonant does, never on normal wobble.
+- **Automatic noise gate:** continuously follows your room's background noise and ignores your own singing. Nothing to set up.
 - **Auto key:** just hum. Humbox works out your key in a few seconds and snaps every note to it, so even shaky singing sounds in tune. No music theory needed.
 - **Add band:** record a melody loop, pick a style (Pop, Hip-hop, Lo-fi, EDM, Rock, Ballad), and Humbox writes chords, a bassline and drums that fit your melody. Chords are chosen by dynamic programming over the chords in your key, scoring how well each fits your notes plus common progressions. The idea is inspired by Microsoft Research's MySong.
 - **Add beat:** can't beatbox? One tap gives you a drum loop to hum over.

@@ -25,17 +25,19 @@ const ICON = {
   Bass: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3fe0c5" stroke-width="2" stroke-linecap="round"><path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/></svg>',
   Synth: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3fe0c5" stroke-width="2" stroke-linejoin="round"><path d="M3 17V7l5 10V7l5 10V7l5 10V7"/></svg>',
 };
-const DEF = { v: 4, autotune: true, tuneStrength: 0.8, setup: false, pro: false, autoKey: true, bandStyle: 'pop', trigOn: true, pitchOn: true, gain: 1.5, gate: -52, sens: 0.65, strict: 0.5, win: 12, trigHold: 90,
+const DEF = { v: 5, autotune: true, tuneStrength: 0.8, gateOffset: 7, setup: false, pro: false, autoKey: true, bandStyle: 'pop', trigOn: false, pitchOn: true, gain: 1.5, gate: -52, sens: 0.65, strict: 0.5, win: 12, trigHold: 90,
   key: 0, scale: 'Major', mute: [], octave: 0, lo: 28, hi: 100, clar: 0.75, stick: 0.4, release: 40, bend: 'off', bendRange: 2, retrig: true,
-  chords: false, chordType: 'triad', voicing: 'close', bass: false, inst: 'piano', kit: 'TR-808', instVol: 0.9, drumVol: 0.9, rev: 0.22, del: 0, internal: true, monitor: 0,
+  chords: false, chordType: 'triad', voicing: 'close', bass: false, inst: 'lead', kit: 'TR-808', instVol: 0.9, drumVol: 0.9, rev: 0.22, del: 0, internal: true, monitor: 0,
   pads: [['Kick', 'kick', 36], ['Snare', 'snare', 38], ['Hi-hat', 'hhc', 42], ['Open hat', 'hho', 46], ['Clap', 'clap', 39], ['Tom', 'tomlo', 45], ['Rim', 'rim', 37], ['Crash', 'crash', 49]].map(([name, slot, note]) => ({ name, slot, note, fixedVel: false })),
   cc: [[true, 11], [true, 74], [false, 71], [false, 1], [false, 2]].map(([on, num]) => ({ on, num, target: 'none' })),
-  midiOut: '', pitchCh: 1, drumCh: 10, bpm: 90, bars: 2, metro: true, countIn: true, quant: false, latency: 10 };
+  midiOut: '', pitchCh: 1, drumCh: 10, bpm: 90, bars: 'free', metro: false, countIn: true, quant: false, latency: 10 };
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
 let S = Object.assign(structuredClone(DEF), store.get('humbox2.s') || {});
 if (S.v < 3) { S.v = 3; S.sens = 0.65; S.gate = Math.min(S.gate, -48); }
 if (S.v < 4) { S.v = 4; S.quant = false; S.autotune = true; }
+if (S.v < 5) { S.v = 5; S.bars = 'free'; S.metro = false; if (S.inst === 'piano') S.inst = 'lead'; S.gateOffset = 7; }
 let TS = store.get('humbox2.t'); if (!Array.isArray(TS) || TS.length !== 9) TS = Array.from({ length: 9 }, () => []);
+if (!store.get('humbox2.s5')) { S.trigOn = TS.slice(0, 8).some(a => a.length); store.set('humbox2.s5', 1); }   // melody-only until drums are trained
 let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { store.set('humbox2.s', S); store.set('humbox2.t', TS); }, 250); };
 const toastEl = $('#toast'); let toastT; function toast(msg, ms = 2600) { toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => toastEl.hidden = true, ms); }
 
@@ -54,7 +56,7 @@ async function buildContext() {
   ac = new AC({ latencyHint: 'interactive' });              // created after the mic opens: avoids iPad Safari's sample-rate distortion bug
   if (ac.state !== 'running') await ac.resume();
   if (!ac.audioWorklet) throw new Error('This browser has no AudioWorklet. Update iPadOS/Safari or use Chrome.');
-  await ac.audioWorklet.addModule('js/worklet.js?v=5');
+  await ac.audioWorklet.addModule('js/worklet.js?v=7');
   node = new AudioWorkletNode(ac, 'humbox', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
   inGain = ac.createGain(); inGain.gain.value = S.gain; inGain.connect(node);
   comp = ac.createDynamicsCompressor(); comp.knee.value = 6; comp.attack.value = 0.002; comp.release.value = 0.15;   // final limiter
@@ -97,7 +99,7 @@ function lockKey(key, minor, why) { S.key = key; S.scale = minor ? 'Minor' : 'Ma
 function mode() { return S.trigOn && S.pitchOn ? 'both' : S.trigOn ? 'triggers' : S.pitchOn ? 'pitch' : 'none'; }
 function sendParams() {
   if (!node) return;
-  node.port.postMessage({ type: 'params', p: { mode: mode(), gate: S.gate, sens: S.sens, strict: S.strict, win: S.win, trigHold: S.trigHold, pads: S.pads.map(p => ({ slot: p.slot, fixedVel: p.fixedVel })),
+  node.port.postMessage({ type: 'params', p: { mode: mode(), autoGate: true, gateOffset: S.gateOffset, gate: S.gate, sens: S.sens, strict: S.strict, win: S.win, trigHold: S.trigHold, pads: S.pads.map(p => ({ slot: p.slot, fixedVel: p.fixedVel })),
     internal: S.internal, drumVol: S.drumVol, key: S.key, scale: listeningForKey() ? CHROM : SCALES[S.scale], mute: listeningForKey() ? [] : S.mute, lo: S.lo, hi: S.hi, transpose: S.octave * 12, clar: S.clar, stick: S.stick, release: S.release,
     bend: S.bend, bendRange: S.bendRange, retrig: S.retrig, monitor: S.monitor } });
 }
@@ -166,7 +168,7 @@ function onWorklet(m) {
   if (m.type !== 'ev') return;
   for (const e of m.ev) {
     switch (e.type) {
-      case 'ui': UI = e; if (training && training.pad === 8 && e.clar > 0.7 && e.lvl > S.gate) voiceLv.push(e.lvl); lvlHist.push(e.pk ?? e.lvl); if (lvlHist.length > 150) lvlHist.shift(); if (S.pro) ccOut(e.cc);
+      case 'ui': UI = e; if (training && training.pad === 8 && e.clar > 0.7 && e.lvl > (e.gate ?? -60)) voiceLv.push(e.lvl); lvlHist.push(e.pk ?? e.lvl); if (lvlHist.length > 150) lvlHist.shift(); if (S.pro) ccOut(e.cc);
         if (listeningForKey() && S.pitchOn && e.mf != null && e.clar > 0.8) { akHist[((Math.round(e.mf) % 12) + 12) % 12]++; if (++akN >= 220) { const k = HBBand.detectKey([...akHist].map((d, n) => ({ n, d }))); lockKey(k.key, k.minor, 'notes now snap to it'); } } if (keyDet && e.mf != null && e.clar > 0.8) keyHist[((Math.round(e.mf - S.octave * 12) % 12) + 12) % 12] += 1; wizTick(); break;
       case 'trig': onTrig(e.pad, e.vel, e.at); break;
       case 'on': liveNoteOn(e.note, e.vel, !!e.legato, e.at ?? e.time); break;
@@ -185,12 +187,10 @@ function startTrain(pad, need = 12, keep = false) {
 }
 function stopTrain() { if (!training) return; const was = training.pad; training = null; if (was === 8) adaptToVoice(); node.port.postMessage({ type: 'train', pad: null }); sendTrain(); save(); node.port.postMessage({ type: 'eval' }); renderPads(); if (sheetKind) renderSheet(); }
 let voiceLv = [];
-function adaptToVoice() { // after the singing step: boost a quiet mic and keep the gate well under the voice
+function adaptToVoice() { // after the singing step: boost a quiet mic (the noise gate itself is automatic)
   if (voiceLv.length < 20) { voiceLv = []; return; } const v = [...voiceLv].sort((a, b) => a - b); voiceLv = [];
-  const typ = v[Math.floor(v.length * .6)], low = v[Math.floor(v.length * .2)]; let up = 0, msg = '';
-  if (typ < -34 && S.gain < 8) { const ng = clamp(S.gain * Math.pow(10, (-27 - typ) / 20), S.gain, 8); up = 20 * Math.log10(ng / S.gain); S.gain = Math.round(ng * 10) / 10; S.gate = clamp(Math.round(S.gate + up), -78, -38); msg = `Your mic is quiet, so I boosted it to ${S.gain}×.`; }
-  if (S.gate > low + up - 8) S.gate = clamp(Math.round(low + up - 10), -78, -38);
-  save(); sendParams(); applySound(); if (msg) toast(msg, 3500);
+  const typ = v[Math.floor(v.length * .6)];
+  if (typ < -34 && S.gain < 8) { const ng = clamp(S.gain * Math.pow(10, (-27 - typ) / 20), S.gain, 8); S.gain = Math.round(ng * 10) / 10; save(); applySound(); toast(`Your mic is quiet, so I boosted it to ${S.gain}×.`, 3500); }
 }
 function onSample(e) {
   if (!training || e.pad !== training.pad) return;
@@ -199,15 +199,16 @@ function onSample(e) {
   if (training.got >= training.need) stopTrain(); else { renderPads(); if (sheetKind) renderSheet(); }
 }
 function trainMeter() {
-  const gx = clamp((S.gate + 80) / 80 * 100, 0, 100);
+  const gx = clamp(((UI.gate ?? -60) + 80) / 80 * 100, 0, 100);
   return `<div class="wlevel" style="position:relative"><i id="wlvl"></i><b style="position:absolute;top:0;bottom:0;left:${gx}%;width:2px;background:#fff9" title="noise gate"></b></div><p class="small" id="whint" style="min-height:20px;margin:0 0 6px"></p>`;
 }
 function hintText() {
   if (!training) return '';
   const recent = lvlHist.slice(-60), pk = recent.length ? Math.max(...recent) : -120, waited = performance.now() - training.since;
   if (training.got > 0) return 'Got it. Keep going, with a short gap between each one.';
-  if (pk < S.gate) return waited > 2500 ? 'I can barely hear you. Move closer to the mic, or raise Mic boost in Settings.' : 'Go ahead, I\'m listening…';
-  if (pk < S.gate + 8 && waited > 3000) return 'A bit quiet. Get closer to the mic or make the sound sharper.';
+  const gt = UI.gate ?? -60;
+  if (pk < gt) return waited > 2500 ? 'I can barely hear you. Move closer to the mic, or raise Mic boost in Settings.' : 'Go ahead, I\'m listening…';
+  if (pk < gt + 8 && waited > 3000) return 'A bit quiet. Get closer to the mic or make the sound sharper.';
   return waited > 4000 ? 'Leave a short silent gap between sounds.' : 'Listening…';
 }
 function evalWarnings() {
@@ -228,23 +229,27 @@ function rec(ev, at) {
 }
 function newRec(start) { return { start, events: [], inst: S.inst, chords: S.chords }; }
 function onRecBtn() {
-  if (!ac) { startAudio(false).then(ok => ok && onRecBtn()); return; }
+  if (!micOn && !L.rec) { startAudio(true).then(ok => ok && micOn && onRecBtn()); return; }
   if (L.rec) { finishRec(true); return; }
   if (!micOn) toast('Tip: start the mic to record your voice.');
   const now = ac.currentTime, len = loopLen();
   if (!L.playing) {
     const beat = 60 / S.bpm, start = now + 0.12 + (S.countIn ? 4 * beat : 0);
     L.origin = start; L.playing = true; L.schedTo = now; L.clickTo = S.countIn ? start - 4 * beat : start; L.countEnd = start;
-    L.rec = newRec(start); startTimer();
+    L.rec = newRec(start); startTimer(); setTimeout(renderLayers, 0);
   } else if (len) {
     let k = Math.ceil((now - L.origin) / len); if (L.origin + k * len - now < 0.12) k++;
-    L.rec = newRec(L.origin + k * len);
-  } else { L.rec = newRec(now); }
-  renderTop();
+    L.rec = newRec(L.origin + k * len); setTimeout(renderLayers, 0);
+  } else { // Song mode: hum freely. If there's already a take, it plays along so you can add a part over it.
+    const start = now + 0.08;
+    if (L.layers.length) { L.origin = start; L.schedTo = now; L.clickTo = start; L.countEnd = start; for (const l of L.layers) if (l.free) l.playStart = start; L.playing = true; startTimer(); }
+    L.rec = newRec(start); L.playFrom = start; if (!L.timer) { L.origin = start; L.clickTo = start; L.countEnd = start; L.playing = true; startTimer(); }
+  }
+  renderTop(); renderLayers();
 }
 function finishRec(manual) {
   const r = L.rec; if (!r) return; L.rec = null; const len = loopLen();
-  const evs = r.events; if (!evs.some(e => e.type === 'on' || e.type === 'trig')) { if (manual || len) toast('Nothing was recorded in that pass.'); renderTop(); return; }
+  const evs = r.events; if (!evs.some(e => e.type === 'on' || e.type === 'trig')) { if (manual || len) toast(micOn ? 'Nothing was recorded. Hum a bit louder or closer to the mic.' : 'Start the mic first, then record.'); renderTop(); renderLayers(); if (!len) stopLoop(); return; }
   const end = len || Math.max(0.5, (ac.currentTime - r.start));
   const open = new Set(); for (const e of evs) { if (e.type === 'on') open.add(e.n); else if (e.type === 'off') open.delete(e.n); }
   for (const n of open) evs.push({ type: 'off', n, t: end - 0.003 });
@@ -252,19 +257,24 @@ function finishRec(manual) {
   evs.sort((a, b) => a.t - b.t || (a.type === 'off' ? -1 : 1));
   const hasNotes = evs.some(e => e.type === 'on'), hasDrums = evs.some(e => e.type === 'trig');
   const info = HBSound.byKey[r.inst];
+  if (!len && !L.layers.length) { // first song take: find its tempo so Autotune and the band line up with how you hummed
+    const tp = HBBand.detectTempo(evs.filter(e => e.type === 'on' || e.type === 'trig').map(e => e.t));
+    L.song = tp && tp.fit > 0.55 ? tp : { bpm: S.bpm, phase: 0, fit: 0 }; if (tp && tp.fit > 0.55) { S.bpm = tp.bpm; save(); applySound(); }
+  }
   const layer = { id: L.nextId++, raw: evs, events: evs, chords: r.chords, inst: r.inst, len: end, free: !len, from: len ? r.start + len : Infinity, muted: false,
     name: hasNotes && hasDrums ? info.label + ' + drums' : hasNotes ? info.label : 'Drums', color: hasNotes ? '#3fe0c5' : '#ff6b4a', player: HBSound.createPlayer() };
   layer.player.set(r.inst); layer.player.poly = r.chords || !info.mono;
   L.layers.push(layer); tuneLayer(layer);
   if (hasNotes && listeningForKey()) { const k = HBBand.detectKey(notesOf(layer)); lockKey(k.key, k.minor, 'from your melody'); }
-  if (!len) { L.playing = false; stopTimer(); }
   renderLayers(); renderTop();
+  if (!len) { stopLoop(); setTimeout(() => { onPlayBtn(); toast(S.autotune ? 'Here it is with Autotune ✨  Flip the switch to hear your raw take.' : 'Playing back your take.', 3500); }, 150); }
 }
 function tuneLayer(l) { // the Autotune switch: play/export the polished version, keep the raw take for Off
   if (!l.raw || l.band) return;
   if (!S.autotune) { l.events = l.raw; return; }
-  const info = HBSound.byKey[l.inst] || {}, len = l.free ? null : loopLen();
-  l.events = HBBand.polish(l.raw, { len, bpm: S.bpm, key: S.key, scale: SCALES[S.scale], strength: S.tuneStrength, legato: !!info.mono && !l.chords, melody: !l.chords });
+  const info = HBSound.byKey[l.inst] || {}, len = l.free ? null : loopLen(), sg = L.song || { phase: 0, fit: 1 };
+  l.events = HBBand.polish(l.raw, { len, bpm: S.bpm, key: S.key, scale: SCALES[S.scale], strength: S.tuneStrength, legato: !!info.mono && !l.chords, melody: !l.chords,
+    offset: l.free ? sg.phase : 0, timing: l.free && sg.fit <= 0.55 ? 0 : 1 });
 }
 function setAutotune(on) {
   S.autotune = on; save(); for (const l of L.layers) { l.player.allOff(); tuneLayer(l); } applyStudio(); renderTop();
@@ -306,7 +316,7 @@ function onPlayBtn() {
   if (!ac) { startAudio(false).then(ok => ok && onPlayBtn()); return; }
   if (L.playing) { stopLoop(); return; }
   if (!L.layers.length) { toast('Nothing to play yet. Tap ● to record.'); return; }
-  const now = ac.currentTime + 0.06; L.origin = now; L.schedTo = now - 0.001; L.clickTo = now; L.countEnd = now; L.playing = true;
+  const now = ac.currentTime + 0.06; L.origin = now; L.schedTo = now - 0.001; L.clickTo = now; L.countEnd = now; L.playing = true; L.playFrom = now;
   for (const l of L.layers) { if (l.free) l.playStart = now; else l.from = now; }
   startTimer(); renderTop();
 }
@@ -325,15 +335,25 @@ function openBand(beatOnly) {
 }
 async function makeBand() {
   if (!ac) { if (!(await startAudio(false))) return; }
-  if (S.bars === 'free') { if (L.layers.length) { toast('The band needs a loop. Clear the free take first.'); return; } S.bars = 2; }
+  const songMode = S.bars === 'free' && L.layers.some(l => l.free && !l.band);
+  if (S.bars === 'free' && !songMode) { S.bars = 2; renderTop(); }
   const st = HBBand.STYLES[S.bandStyle], fresh = !L.layers.length;
-  if (fresh) setBpm(st.bpm);
-  const mel = melodyNotes(); let key = S.key, minor = HBBand.MINORISH.includes(S.scale);
+  if (fresh || (!songMode && !L.layers.some(l => !l.band))) setBpm(st.bpm);
+  const mel = songMode ? L.layers.filter(l => l.free && !l.band).flatMap(notesOf).map(n => ({ ...n, t: n.t - L.song.phase })).filter(n => n.t > -0.1) : melodyNotes(); let key = S.key, minor = HBBand.MINORISH.includes(S.scale);
   if (mel.length && listeningForKey()) { const k = HBBand.detectKey(mel); key = k.key; minor = k.minor; lockKey(key, minor, 'from your melody'); }
-  const gen = HBBand.generate({ melody: mel, key, minor, bpm: S.bpm, bars: S.bars, style: S.bandStyle, parts: bandParts });
+  const songLen = songMode ? Math.max(...L.layers.filter(l => l.free && !l.band).map(l => l.len)) : 0, barLen = 4 * 60 / S.bpm;
+  const bars = songMode ? Math.max(1, Math.ceil((songLen - L.song.phase - 0.05) / barLen)) : S.bars;
+  const gen = HBBand.generate({ melody: mel, key, minor, bpm: S.bpm, bars, style: S.bandStyle, parts: bandParts });
+  if (songMode) for (const g of gen.layers) for (const e of g.events) e.t += L.song.phase;
   // replace earlier band parts of the same kind
   for (const part of Object.keys(bandParts)) if (bandParts[part]) for (const l of L.layers.filter(x => x.band === part)) { l.player.allOff(); L.layers.splice(L.layers.indexOf(l), 1); }
   const now = ac.currentTime;
+  if (songMode) {
+    for (const g of gen.layers) { const player = HBSound.createPlayer(); if (g.inst) { await player.set(g.inst); player.poly = true; }
+      L.layers.push({ id: L.nextId++, events: g.events, inst: g.inst || S.inst, len: L.song.phase + bars * barLen, free: true, muted: false, band: g.part, name: `${st.label} ${g.name.toLowerCase()}`, color: PARTCOL[g.part], player }); }
+    lastBand = gen; renderLayers(); stopLoop(); onPlayBtn(); if (sheetKind === 'band') renderSheet();
+    toast(gen.layers.some(l => l.part === 'chords') ? `Chords: ${gen.chords.join(' – ')}` : `${st.label} beat added`, 3500); return;
+  }
   if (!L.playing) { L.origin = now + 0.08; L.schedTo = now; L.clickTo = L.origin; L.countEnd = L.origin; L.playing = true; for (const l of L.layers) if (!l.free) l.from = L.origin; startTimer(); }
   for (const g of gen.layers) {
     const player = HBSound.createPlayer(); if (g.inst) { await player.set(g.inst); player.poly = true; }
@@ -404,18 +424,20 @@ function renderTop() {
   const r = $('#recBtn'); r.classList.toggle('on', !!L.rec && ac && ac.currentTime >= L.rec.start); r.classList.toggle('wait', !!L.rec && !(ac && ac.currentTime >= L.rec.start));
   const at = $('#tuneBtn'); if (at) { at.classList.toggle('on', S.autotune); at.setAttribute('aria-pressed', S.autotune); at.querySelector('span').textContent = S.autotune ? 'On' : 'Off'; }
   $('#undoBtn').disabled = !L.layers.length;
-  $('#barsSeg').innerHTML = ['free', 1, 2, 4, 8].map(b => `<button data-b="${b}" class="${S.bars === b ? 'sel' : ''}">${b === 'free' ? 'Free' : b + (b === 1 ? ' bar' : ' bars')}</button>`).join('');
+  $('#barsSeg').innerHTML = `<button data-b="free" class="${S.bars === 'free' ? 'sel' : ''}" title="Hum a whole song freely">Song</button><button data-b="${S.bars === 'free' ? 2 : S.bars}" class="${S.bars !== 'free' ? 'sel' : ''}" title="Build a repeating loop">Loop</button>`
+    + (S.bars !== 'free' ? [1, 2, 4, 8].map(n => `<button data-b="${n}" class="bars ${S.bars === n ? 'sel2' : ''}" title="${n} bar loop">${n}</button>`).join('') : '');
 }
 function renderPads() {
   $('#pads').innerHTML = S.pads.map((p, i) => { const n = TS[i].length, cls = ['pad', editPads ? 'edit' : '', training && training.pad === i ? 'hit' : ''].join(' ');
     return `<button class="${cls}" data-p="${i}"><span class="dots">${Array.from({ length: 6 }, (_, k) => `<i class="${k < Math.ceil(n / 2) ? 'f' : ''}"></i>`).join('')}</span><b>${esc(p.name)}</b><small>${SLOTS[p.slot] || '—'}</small><span class="vel"><i></i></span></button>`; }).join('');
   const any = TS.slice(0, 8).some(a => a.length), w = evalWarnings();
   $('#trigHint').innerHTML = training ? `<b style="color:var(--trig)">Listening for ${training.pad === 8 ? 'singing' : esc(S.pads[training.pad].name)}…</b> ${training.got}/${training.need}` :
-    w.length ? '⚠ ' + esc(w[0]) : any ? (editPads ? 'Tap a pad to edit or retrain it.' : '') : 'Works right away for kick, snare and hat. Tap <b>Train</b> to teach it your own sounds.';
+    !S.trigOn ? 'Beatbox drums are off. Tap <b>Drums</b> at the top to turn them on. Can\'t beatbox? Use <b>Add beat</b> below.' : w.length ? '⚠ ' + esc(w[0]) : any ? (editPads ? 'Tap a pad to edit or retrain it.' : '') : 'Works right away for kick, snare and hat. Tap <b>Train</b> to teach it your own sounds.';
   $('#editPadsBtn').classList.toggle('on-acc', editPads); $('#editPadsBtn').textContent = editPads ? 'Done' : 'Train';
   $('#kitBtn').textContent = S.kit;
 }
-function renderInst() { const i = HBSound.byKey[S.inst]; $('#instName').textContent = i.label; $('#instIco').innerHTML = ICON[i.group] || ''; $('#instSub').textContent = i.group + (i.mono ? ' · smooth legato' : '') + ' · tap to change'; }
+const DECAYS = ['piano', 'epiano', 'marimba', 'vibes', 'kalimba', 'guitar', 'pluck', 'bell', 'b808'];
+function renderInst() { const i = HBSound.byKey[S.inst]; $('#instName').textContent = i.label; $('#instIco').innerHTML = ICON[i.group] || ''; $('#instSub').textContent = (DECAYS.includes(i.key) ? 'Fades out like the real thing' : 'Holds as long as you hum') + ' · tap to change'; }
 function renderPitch() {
   $('#keyBtn').textContent = listeningForKey() ? 'Key: listening…' : (S.autoKey ? 'Auto · ' : '') + `${NN[S.key]} ${S.scale}`; $('#octTxt').textContent = 'Oct ' + (S.octave > 0 ? '+' : '') + S.octave;
   $('#chordBtn').textContent = S.chords ? 'Chords: ' + ({ triad: 'triads', seventh: '7ths', add9: 'add9', sus2: 'sus2', sus4: 'sus4', power: 'power', octave: 'octaves' }[S.chordType]) : 'Chords off'; $('#chordBtn').classList.toggle('on-acc', S.chords);
@@ -424,9 +446,32 @@ function renderPitch() {
 }
 function renderMeters() { $('#meters').innerHTML = TRACK.map(([l, d], i) => `<button class="meter ${S.cc[i].on ? '' : 'off'}" data-m="${i}" aria-label="${l} ${d}"><span class="bar"><i id="mb${i}"></i></span><b>${l}</b><small>CC ${S.cc[i].num}</small></button>`).join(''); }
 function renderLayers() {
-  const el = $('#layers'); if (!L.layers.length) { el.innerHTML = '<span class="empty-note">Tap ● and hum a melody — then tap <b>Add band</b> and Humbox plays chords, bass and drums that fit it. Can&rsquo;t beatbox? Tap <b>Add beat</b>.</span>'; return; }
-  el.innerHTML = L.layers.map(l => `<button class="layer ${l.muted ? 'muted' : ''}" data-l="${l.id}" title="Tap to mute"><i style="background:${l.color}"></i>${esc(l.name)}</button>`).join('');
-  $('#undoBtn').disabled = false;
+  const el = $('#lanes');
+  if (!L.layers.length && !L.rec) { el.innerHTML = `<div class="empty"><button class="bigrec" data-act2="rec" aria-label="Record">●</button><div><b>${S.bars === 'free' ? 'Hum a song' : 'Record a loop'}</b><span>${S.bars === 'free' ? 'Tap record, hum or sing your tune, then tap stop. You\'ll hear it back on a real instrument with Autotune.' : 'Tap record and hum or beatbox. The loop repeats so you can add more on top.'}</span></div></div>`; $('#undoBtn').disabled = true; return; }
+  const lab = l => l.band ? 'Band' : l.free ? 'Song take' : 'Loop';
+  el.innerHTML = L.layers.map(l => `<div class="lane ${l.muted ? 'muted' : ''}"><div class="lh"><i style="background:${l.color}"></i><div class="ln"><b>${esc(l.name)}</b><small>${lab(l)}${l.inst && l.events.some(e => e.type === 'on') ? ' · ' + esc((HBSound.byKey[l.inst] || {}).label || '') : ''}</small></div><button class="mini ${l.muted ? 'act' : ''}" data-mute="${l.id}" title="Mute" aria-label="Mute">M</button><button class="mini" data-del="${l.id}" title="Delete" aria-label="Delete">✕</button></div><canvas class="lc" data-lc="${l.id}"></canvas></div>`).join('')
+    + (L.rec ? `<div class="lane recl"><div class="lh"><i style="background:var(--rec)"></i><div class="ln"><b>Recording…</b><small>${esc(HBSound.byKey[S.inst].label)}</small></div></div><canvas class="lc" data-lc="rec"></canvas></div>` : '');
+  $('#undoBtn').disabled = !L.layers.length;
+}
+function songLen() { const fl = L.layers.filter(l => l.free).map(l => l.len); let n = fl.length ? Math.max(...fl) : 0; if (L.rec && ac && S.bars === 'free') n = Math.max(n, ac.currentTime - L.rec.start); return n; }
+function playPos(len) { if (!ac || !L.playing) return -1; const now = ac.currentTime; if (loopLen()) return ((now - L.origin) % len + len) % len; return L.rec && !L.layers.length ? now - L.rec.start : now - (L.playFrom || L.origin); }
+function drawLanes() {
+  const len = loopLen() || songLen(); if (!len) return; const beat = 60 / S.bpm, off = !loopLen() && L.song ? L.song.phase : 0, now = ac ? ac.currentTime : 0;
+  for (const c of document.querySelectorAll('canvas.lc')) {
+    const g = c._g || (c._g = c.getContext('2d')), [W, H] = fit(c, g); g.clearRect(0, 0, W, H);
+    const id = c.dataset.lc, l = id === 'rec' ? null : L.layers.find(x => x.id === +id); if (id !== 'rec' && !l) continue;
+    const evs = id === 'rec' ? (L.rec ? L.rec.events : []) : l.events, base = id === 'rec' && L.rec && !loopLen() ? L.rec.start - (L.playFrom || L.rec.start) : 0;
+    for (let b = 0; off + b * beat < len; b++) { g.fillStyle = b % 4 ? '#ffffff08' : '#ffffff16'; g.fillRect((off + b * beat) / len * W, 0, 1, H); }
+    const ns = evs.filter(e => e.type === 'on').map(e => e.n), lo = ns.length ? Math.min(...ns) - 1 : 54, hi = ns.length ? Math.max(...ns) + 1 : 70, span = Math.max(10, hi - lo);
+    const col = l ? l.color : '#ffcf5a', on = new Map(), y = n => H - 6 - (n - lo) / span * (H - 12), X = t => (base + t) / len * W;
+    for (const e of evs) {
+      if (e.type === 'on') on.set(e.n, e.t);
+      else if (e.type === 'off' && on.has(e.n)) { const st = on.get(e.n); on.delete(e.n); g.fillStyle = col; g.fillRect(X(st), y(e.n) - 2.5, Math.max(2, X(e.t) - X(st)), 5); }
+      else if (e.type === 'trig' || e.type === 'drum') { const ln = e.type === 'drum' ? ({ kick: 0, snare: 1, clap: 1, hhc: 2, hho: 3, shaker: 3 }[e.slot] ?? 2) : e.pad % 4; g.fillStyle = '#ff6b4a'; g.fillRect(X(e.t) - 1, 5 + ln * (H - 10) / 4, 2.5, (H - 10) / 4 - 2); }
+    }
+    if (id === 'rec' && L.rec) for (const [n, st] of on) { g.fillStyle = col; g.fillRect(X(st), y(n) - 2.5, Math.max(2, X(now - L.rec.start) - X(st)), 5); }
+    const ph = playPos(len); if (ph >= 0 && ph <= len) { g.fillStyle = L.rec ? '#ff4d5e' : '#ffffffcc'; g.fillRect(ph / len * W, 0, 1.5, H); }
+  }
 }
 const wheel = $('#wheelC'), wc = wheel.getContext('2d'), roll = $('#roll'), rc = roll.getContext('2d');
 function fit(c, g) { const r = c.getBoundingClientRect(), d = devicePixelRatio || 1; if (c.width !== Math.round(r.width * d) || c.height !== Math.round(r.height * d)) { c.width = Math.round(r.width * d); c.height = Math.round(r.height * d); } g.setTransform(d, 0, 0, d, 0, 0); return [r.width, r.height]; }
@@ -439,7 +484,7 @@ function drawWheel() {
     wc.fillStyle = pc === act ? '#3fe0c5' : inS && !muted ? '#2a303e' : '#191c24'; wc.fill();
     if (i === 0) { wc.strokeStyle = '#3fe0c588'; wc.lineWidth = 1.5; wc.stroke(); }
     const am = -Math.PI / 2 + i * Math.PI / 6, rm = (R + ri) / 2; wc.fillStyle = pc === act ? '#04201c' : inS && !muted ? '#eef0f5' : '#4a5063';
-    wc.font = `${inS ? 650 : 400} ${Math.max(12, R * .085)}px -apple-system,system-ui,sans-serif`; wc.textAlign = 'center'; wc.textBaseline = 'middle'; wc.fillText(NN[pc], cx + Math.cos(am) * rm, cy + Math.sin(am) * rm);
+    wc.font = `${inS ? 650 : 400} ${Math.max(12, R * .085)}px Inter,-apple-system,system-ui,sans-serif`; wc.textAlign = 'center'; wc.textBaseline = 'middle'; wc.fillText(NN[pc], cx + Math.cos(am) * rm, cy + Math.sin(am) * rm);
     if (muted && inS) { wc.strokeStyle = '#ff6b4a99'; wc.lineWidth = 2; const x = cx + Math.cos(am) * rm, y = cy + Math.sin(am) * rm; wc.beginPath(); wc.moveTo(x - 9, y + 9); wc.lineTo(x + 9, y - 9); wc.stroke(); }
   }
   if (UI.mf != null && S.pitchOn) { const pcf = ((((UI.mf) - S.key) % 12) + 12) % 12, a = -Math.PI / 2 + pcf * Math.PI / 6; wc.strokeStyle = '#ff6b4a'; wc.lineWidth = 3; wc.lineCap = 'round'; wc.beginPath(); wc.moveTo(cx + Math.cos(a) * ri * .86, cy + Math.sin(a) * ri * .86); wc.lineTo(cx + Math.cos(a) * (R + 2), cy + Math.sin(a) * (R + 2)); wc.stroke(); }
@@ -450,22 +495,14 @@ function drawWheel() {
   const sub = !micOn ? 'Tap Start' : UI.mf != null ? `${UI.f.toFixed(0)} Hz · ${((UI.mf - Math.round(UI.mf)) * 100).toFixed(0)}¢` : S.chords && live.size ? (live.get(liveNote) || []).length + ' notes' : 'Hum or sing';
   wc.fillText(sub, cx, cy + R * .15);
 }
-function drawRoll() {
-  const [W, H] = fit(roll, rc); rc.clearRect(0, 0, W, H); if (!ac) { rc.fillStyle = '#5d6478'; rc.font = '13px system-ui'; rc.fillText('Notes and drum hits appear here as you play.', 12, H / 2); return; }
-  const now = ac.currentTime, len = loopLen(), loopView = len && (L.playing || L.layers.length);
-  const win = loopView ? len : 6, t0 = loopView ? (L.playing ? L.origin + Math.floor((now - L.origin) / len) * len : 0) : now - win;
-  const lo = 36, hi = 84, drumH = 22, nh = (H - drumH - 6) / (hi - lo), x = t => (t - t0) / win * W, y = n => (H - drumH - 6) - (clamp(n, lo, hi) - lo + 1) * nh;
-  if (loopView) { const beats = S.bars * 4; for (let b = 0; b <= beats; b++) { rc.fillStyle = b % 4 ? '#ffffff08' : '#ffffff18'; rc.fillRect(b / beats * W, 0, 1, H); } }
-  rc.fillStyle = '#ffffff06'; rc.fillRect(0, H - drumH, W, drumH);
-  const drawEvents = (evs, base, col, alpha) => { const on = new Map(); rc.globalAlpha = alpha;
-    for (const e of evs) { if (e.type === 'on') on.set(e.n, e.t); else if (e.type === 'off' && on.has(e.n)) { const s = on.get(e.n); on.delete(e.n); rc.fillStyle = col; rc.fillRect(x(base + s), y(e.n), Math.max(2, x(base + e.t) - x(base + s)), Math.max(3, nh - 1)); }
-      else if (e.type === 'trig' || e.type === 'drum') { const lane = e.type === 'drum' ? ({ kick: 0, snare: 1, clap: 1, hhc: 2, hho: 3, shaker: 3 }[e.slot] ?? 2) : e.pad % 4; rc.fillStyle = '#ff6b4a'; rc.fillRect(x(base + e.t) - 1.5, H - drumH + 3 + lane * 4, 3, 5); } } rc.globalAlpha = 1; };
-  if (loopView && L.playing) for (const l of L.layers) if (!l.muted && !l.free) drawEvents(l.events, t0, l.color, .55);
-  if (loopView && !L.playing && L.layers.length) for (const l of L.layers) drawEvents(l.events, 0, l.color, .55);
-  if (L.rec && now >= L.rec.start) drawEvents(L.rec.events, L.rec.start, '#ffcf5a', .9);
-  if (!loopView || L.playing) { rc.fillStyle = '#3fe0c5'; for (const n of rollNotes) { const s = n.on, e = n.off ?? now; if (e < t0 || s > t0 + win) continue; rc.fillRect(x(s), y(n.n), Math.max(2, x(e) - x(s)), Math.max(3, nh - 1)); }
-    rc.fillStyle = '#ff6b4a'; for (const h of rollHits) if (h.at > t0 && h.at < t0 + win) rc.fillRect(x(h.at) - 1.5, H - drumH + 3 + (h.pad % 4) * 4, 3, 5); }
-  if (L.playing) { const ph = loopView ? x(now) : W - 2; rc.fillStyle = L.rec && now >= L.rec.start ? '#ff4d5e' : '#ffffffaa'; rc.fillRect(ph, 0, 2, H); }
+function drawRoll() { // "Now": the last few seconds of what you're humming or beatboxing
+  const [W, H] = fit(roll, rc); rc.clearRect(0, 0, W, H); const win = 6;
+  if (!ac) { rc.fillStyle = '#5d6478'; rc.font = '13px Inter,system-ui'; rc.fillText('Your notes appear here as you hum.', 10, H / 2 + 4); return; }
+  const now = ac.currentTime, t0 = now - win, x = t => (t - t0) / win * W;
+  const vis = rollNotes.filter(n => (n.off ?? now) > t0), ns = vis.map(n => n.n), lo = ns.length ? Math.min(...ns) - 2 : 52, hi = ns.length ? Math.max(...ns) + 2 : 72, span = Math.max(12, hi - lo), y = n => H - 4 - (n - lo) / span * (H - 8);
+  rc.fillStyle = '#3fe0c5'; for (const n of vis) { const s0 = Math.max(n.on, t0), e = n.off ?? now; rc.fillRect(x(s0), y(n.n) - 2.5, Math.max(2, x(e) - x(s0)), 5); }
+  rc.fillStyle = '#ff6b4a'; for (const h of rollHits) if (h.at > t0) rc.fillRect(x(h.at) - 1, 3, 2.5, H - 6);
+  if (!vis.length && !rollHits.some(h => h.at > t0)) { rc.fillStyle = '#5d6478'; rc.font = '12px Inter,system-ui'; rc.fillText(micOn ? 'Listening… hum or sing' : 'Tap Start to use your mic', 10, H / 2 + 4); }
 }
 function frame() {
   const now = performance.now(), l = clamp((UI.lvl + 80) / 80, 0, 1);
@@ -474,7 +511,8 @@ function frame() {
   for (let i = 0; i < 5; i++) { const b = document.getElementById('mb' + i); if (b) b.style.height = (UI.cc[i] * 100) + '%'; }
   if (L.rec) { const r = $('#recBtn'), on = ac && ac.currentTime >= L.rec.start; r.classList.toggle('on', on); r.classList.toggle('wait', !on); }
   const wl = document.getElementById('wlvl'); if (wl) wl.style.width = clamp(((UI.pk ?? UI.lvl) + 80) / 80 * 100, 0, 100) + '%'; const wh = document.getElementById('whint'); if (wh) { const t = hintText(); if (wh.textContent !== t) wh.textContent = t; }
-  drawWheel(); drawRoll(); requestAnimationFrame(frame);
+  const ck = $('#clock'); if (ck) { const len = loopLen(); let txt; if (len && L.playing) { const pp = playPos(len), bt = 60 / S.bpm, b = Math.floor(pp / bt); txt = `${Math.floor(b / 4) + 1}.${b % 4 + 1}`; } else { const t = L.playing ? Math.max(0, playPos(songLen() || 1)) : 0; txt = `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`; } if (ck.textContent !== txt) ck.textContent = txt; ck.classList.toggle('live', !!L.rec); }
+  drawWheel(); drawRoll(); drawLanes(); requestAnimationFrame(frame);
 }
 
 /* ================= sheets ================= */
@@ -490,7 +528,7 @@ function renderSheet() {
   const k = sheetKind; if (!k) return; let h = '';
   if (k === 'inst') {
     const groups = [...new Set(HBSound.INST.map(i => i.group))];
-    h = head('Instrument', 'Real sampled instruments and synths. Wind and bass sounds glide smoothly between notes as you sing.') + groups.map(g => `<h4>${g}</h4><div class="grid">${HBSound.INST.filter(i => i.group === g).map(i => `<button class="opt ${S.inst === i.key ? 'sel' : ''}" data-inst="${i.key}"><b>${i.label}</b><small>${i.type === 'sample' ? 'Sampled' : 'Synth'}${i.mono ? ' · legato' : ''}</small></button>`).join('')}</div>`).join('');
+    h = head('Instrument', 'Real sampled instruments and synths. Wind and bass sounds glide smoothly between notes as you sing.') + groups.map(g => `<h4>${g}</h4><div class="grid">${HBSound.INST.filter(i => i.group === g).map(i => `<button class="opt ${S.inst === i.key ? 'sel' : ''}" data-inst="${i.key}"><b>${i.label}</b><small>${DECAYS.includes(i.key) ? 'Fades out' : 'Holds notes'}${i.mono ? ' · glides' : ''}</small></button>`).join('')}</div>`).join('');
   } else if (k === 'kit') {
     h = head('Drum kit', 'Classic drum machines. Your trained sounds stay the same when you switch.') + `<div class="grid">${KITS.map(n => `<button class="opt trig ${S.kit === n ? 'sel' : ''}" data-kit="${n}"><b>${n}</b><small>${KITDESC[n]}</small></button>`).join('')}</div>`;
   } else if (k === 'key') {
@@ -517,8 +555,8 @@ function renderSheet() {
       <div class="row"><label>Fixed velocity (ignore how hard you hit)</label>${sw('fixedVel', p.fixedVel)}</div>`;
   } else if (k === 'settings') {
     h = head('Settings') +
-      `<div class="row"><label><b>Pro mode</b><br><span class="small">MIDI out to a DAW, expression controls, pitch bend</span></label>${sw('pro', S.pro)}</div><h4>Microphone</h4>${range('gain', 'Mic boost', 0.5, 8, 0.1, S.gain, FMT.gain)}${range('gate', 'Noise gate', -80, -20, 1, S.gate, FMT.gate)}
-      <div class="btns"><button data-act="autogate">Set gate automatically</button></div>
+      `<div class="row"><label><b>Pro mode</b><br><span class="small">MIDI out to a DAW, expression controls, pitch bend</span></label>${sw('pro', S.pro)}</div><h4>Microphone</h4>${range('gain', 'Mic boost', 0.5, 8, 0.1, S.gain, FMT.gain)}<div class="row"><label>Noise gate<br><span class="small">Automatic: follows your room's background noise</span></label><span class="v" id="nfv">${UI.nf != null ? 'room ' + Math.round(UI.nf) + ' dB' : ''}</span></div>
+      ${range('gateOffset', 'Ignore background noise', 3, 15, 1, S.gateOffset, v => ({ 3: 'less', 15: 'more' }[v] || v + ' dB'))}
       ${range('monitor', 'Hear yourself (headphones only)', 0, 1, 0.01, S.monitor, FMT.pct)}
       <h4>Drums</h4>${range('sens', 'Hit sensitivity', 0, 1, 0.01, S.sens, FMT.pct)}
       <div class="row"><label>Speed vs accuracy</label><div class="seg">${[[8, 'Instant'], [12, 'Fast'], [17, 'Balanced'], [23, 'Accurate']].map(([w, l]) => `<button data-win="${w}" class="${S.win === w ? 'sel' : ''}">${l}</button>`).join('')}</div></div>
@@ -591,7 +629,7 @@ card.addEventListener('click', async e => {
 let taps = [];
 card.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
-  if (d.r) { S[d.r] = parseFloat(t.value); const v = document.getElementById('v_' + d.r); if (v) v.textContent = (FMT[{ gate: 'gate', gain: 'gain', monitor: 'pct', sens: 'pct', strict: 'pct', trigHold: 'ms', clar: 'clar', stick: 'pct', release: 'ms', instVol: 'pct', drumVol: 'pct', rev: 'pct', del: 'pct', latency: 'ms' }[d.r]] || (x => '±' + x))(S[d.r]); save(); sendParams(); applySound(); return; }
+  if (d.r) { S[d.r] = parseFloat(t.value); const v = document.getElementById('v_' + d.r); if (v) v.textContent = (FMT[{ gateOffset: 'gate', gate: 'gate', gain: 'gain', monitor: 'pct', sens: 'pct', strict: 'pct', trigHold: 'ms', clar: 'clar', stick: 'pct', release: 'ms', instVol: 'pct', drumVol: 'pct', rev: 'pct', del: 'pct', latency: 'ms' }[d.r]] || (x => '±' + x))(S[d.r]); save(); sendParams(); applySound(); return; }
   if (d.pn != null) { S.pads[+d.pn].name = t.value || 'Pad'; save(); renderPads(); return; }
   if (d.pnote != null) { S.pads[+d.pnote].note = clamp(parseInt(t.value) || 0, 0, 127); save(); return; }
   if (d.num) { S[d.num] = clamp(parseInt(t.value) || 1, 1, 16); save(); return; }
@@ -618,17 +656,18 @@ function afterPitchChange() { save(); sendParams(); liveAllOff(); renderPitch();
 
 /* ================= setup wizard ================= */
 let wiz = 0, wizState = {};
-const WSTEPS = ['welcome', 'mic', 'quiet', 'sing', 'kick', 'snare', 'hhc', 'done'];
+const WSTEPS = ['welcome', 'mic', 'sing', 'drumsq', 'kick', 'snare', 'hhc', 'done'];
 function wizardHTML() {
   const st = WSTEPS[wiz], dots = `<div class="stepdots">${WSTEPS.map((_, i) => `<i class="${i <= wiz ? 'f' : ''}"></i>`).join('')}</div>`;
   const lvl = `<div class="wlevel"><i id="wlvl"></i></div>`;
   if (st === 'welcome') return dots + `<h3>Make music with your voice</h3><p>Beatbox and Humbox plays real drums. Hum or sing and it plays instruments and chords in key. Then loop it all into a track.</p><div class="warnbox">🎧 Wear headphones. Sound from your speakers would get picked up by the mic.</div><div class="btns"><button class="primary" data-act="next">Get started</button><button data-act="skip">Skip setup</button></div>`;
   if (st === 'mic') return dots + `<h3>Allow the microphone</h3><p>Humbox listens on this device only. Nothing is uploaded.</p><div class="btns"><button class="primary" data-act="allow">Allow microphone</button><button data-act="skip">Skip</button></div>`;
+  if (st === 'drumsq') return dots + `<h3>Beatbox drums too?</h3><p>Humbox can turn beatboxing ("b", "ts", "k") into real drums. It takes 30 seconds to teach it your sounds. You can always do this later.</p><div class="btns"><button class="primary" data-act="next">Yes, teach my drum sounds</button><button data-act="nodrums">No, just humming</button></div>`;
   if (st === 'quiet') return dots + `<h3>Stay quiet for a moment</h3><p>This measures the noise in your room so Humbox ignores it.</p>${lvl}<div class="btns"><button class="primary" data-act="measure" ${wizState.measuring ? 'disabled' : ''}>${wizState.measuring ? 'Listening…' : 'Measure'}</button><button data-act="next">Skip</button></div>`;
   if (st === 'sing') { const n = TS[8].length; return dots + `<h3>Hum or sing a few notes</h3><p>Sing anything for a few seconds: a few different notes and words. This teaches Humbox that singing isn't a drum.</p>${trainMeter()}<div class="samples">${Array.from({ length: 8 }, (_, k) => `<i class="${k < n ? 'f' : ''}"></i>`).join('')}</div><div class="btns"><button class="primary" data-act="singgo" ${training ? 'disabled' : ''}>${training ? 'Listening…' : n ? 'Again' : 'Start'}</button><button data-act="next">${n ? 'Next' : 'Skip'}</button></div>`; }
   if (['kick', 'snare', 'hhc'].includes(st)) { let pi = S.pads.findIndex(p => p.slot === st); if (pi < 0) pi = ['kick', 'snare', 'hhc'].indexOf(st); const n = TS[pi].length, tr = training && training.pad === pi, nm = { kick: 'kick drum', snare: 'snare', hhc: 'hi-hat' }[st];
     return dots + `<h3>Your ${nm} sound</h3><p>Press record, then say ${SAY[st]} 8 times with short gaps.</p>${trainMeter()}<button class="big-rec ${tr ? 'on' : ''}" data-act="wtrain">${tr ? 'Listening…<br>' + training.got + '/8' : n ? 'Redo' : 'Record'}</button><div class="samples">${Array.from({ length: 8 }, (_, k) => `<i class="${k < (tr ? training.got : n) ? 'f' : ''}"></i>`).join('')}</div><div class="btns"><button class="primary" data-act="next">${n ? 'Next' : 'Skip'}</button></div>`; }
-  return dots + `<h3>You're set</h3><p><b>No instrument needed.</b> Hum a tune and it plays on any instrument, in key. Humbox finds your key on its own.</p><p>To make a song: tap <b>●</b> and hum a melody loop, then tap <b>Add band</b>. Humbox writes chords, a bassline and drums that fit your melody. Can't beatbox? <b>Add beat</b> gives you a drum loop in one tap.</p><div class="btns"><button class="primary" data-act="finish">Start playing</button></div>`;
+  return dots + `<h3>You're set</h3><p><b>No instrument needed.</b> Tap <b>●</b>, hum your song, and tap <b>●</b> again. Humbox plays the whole thing back on a real instrument with Autotune.</p><p>Then tap <b>Add band</b> for chords, bass and drums that fit your tune. Hold a note and it holds; hum "du-du-du" and you get separate notes.</p><div class="btns"><button class="primary" data-act="finish">Start playing</button></div>`;
 }
 async function wizardClick(act) {
   const st = WSTEPS[wiz];
@@ -638,15 +677,16 @@ async function wizardClick(act) {
   if (act === 'measure') { wizState.measuring = true; renderSheet(); autoGate(() => { wizState.measuring = false; wiz++; renderSheet(); }); return; }
   if (act === 'singgo') { if (startTrain(8, 8)) renderSheet(); return; }
   if (act === 'wtrain') { let pi = S.pads.findIndex(p => p.slot === st); if (pi < 0) pi = ['kick', 'snare', 'hhc'].indexOf(st); if (training) stopTrain(); else if (startTrain(pi, 8)) renderSheet(); return; }
+  if (act === 'nodrums') { if (training) stopTrain(); S.trigOn = false; wiz = WSTEPS.indexOf('done'); save(); renderSheet(); return; }
   if (act === 'finish') finishWizard();
 }
-function finishWizard() { if (training) stopTrain(); S.setup = true; save(); closeSheet(); renderAll(); }
+function finishWizard() { if (training) stopTrain(); if (TS.slice(0, 8).some(a => a.length)) S.trigOn = true; S.setup = true; sendParams(); save(); closeSheet(); renderAll(); }
 let wizLast = 0; function wizTick() { if (sheetKind !== 'wizard') return; const el = document.getElementById('wlvl'); if (el) el.style.width = clamp((UI.lvl + 80) / 80 * 100, 0, 100) + '%'; const n = training ? training.got : -1; if (n !== wizLast) { wizLast = n; renderSheet(); } }
 
 /* ================= main controls ================= */
 let editPads = false, longT = null;
 $('#micBtn').onclick = () => micOn ? stopMic() : startAudio(true);
-$('#trigTgl').onclick = () => { S.trigOn = !S.trigOn; save(); sendParams(); renderTop(); };
+$('#trigTgl').onclick = () => { S.trigOn = !S.trigOn; save(); sendParams(); renderTop(); renderPads(); document.body.classList.toggle('nodrums', !S.trigOn); if (S.trigOn && !TS.slice(0, 8).some(x => x.length)) toast('Drums on. Tap Train to teach Humbox your beatbox sounds for the best results.', 3500); };
 $('#pitchTgl').onclick = () => { S.pitchOn = !S.pitchOn; if (!S.pitchOn) liveAllOff(); save(); sendParams(); renderTop(); };
 $('#bpmBtn').onclick = () => openSheet('bpm');
 $('#metroBtn').onclick = () => { S.metro = !S.metro; save(); renderTop(); };
@@ -667,9 +707,13 @@ $('#pads').addEventListener('pointerdown', async e => {
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => $('#pads').addEventListener(t, () => { clearTimeout(longT); longT = null; }));
 $('#meters').addEventListener('click', e => { const m = e.target.closest('.meter'); if (!m) return; const c = S.cc[+m.dataset.m]; c.on = !c.on; if (!c.on && c.target !== 'none') HBSound.setMod('reset'); save(); renderMeters(); });
 $('#barsSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.b === 'free' ? 'free' : +b.dataset.b; if (v === S.bars) return;
-  if (L.layers.length) { toast('Clear the loop (Undo all layers) to change its length.'); return; } S.bars = v; save(); renderTop(); });
-$('#layers').addEventListener('click', e => { const b = e.target.closest('.layer'); if (!b) return; const l = L.layers.find(x => x.id === +b.dataset.l); if (!l) return; l.muted = !l.muted; if (l.muted) l.player.allOff(); renderLayers(); });
-$('#undoBtn').onclick = () => { const l = L.layers.pop(); if (l) l.player.allOff(); if (!L.layers.length && L.playing && !L.rec) stopLoop(); renderLayers(); renderTop(); };
+  if (L.layers.length) { toast('Clear your tracks (Undo) to switch between Song and Loop.'); return; } S.bars = v; save(); renderTop(); renderLayers(); });
+function removeLayer(l) { l.player.allOff(); L.layers.splice(L.layers.indexOf(l), 1); if (!L.layers.some(x => x.free && !x.band)) { for (const b of L.layers.filter(x => x.free && x.band)) { b.player.allOff(); L.layers.splice(L.layers.indexOf(b), 1); } L.song = null; } if (!L.layers.length && L.playing && !L.rec) stopLoop(); renderLayers(); renderTop(); }
+$('#lanes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.act2 === 'rec') { if (!micOn) startAudio(true).then(ok => ok && onRecBtn()); else onRecBtn(); return; }
+  const l = L.layers.find(x => x.id === +(b.dataset.mute || b.dataset.del)); if (!l) return;
+  if (b.dataset.mute) { l.muted = !l.muted; if (l.muted) l.player.allOff(); renderLayers(); } else removeLayer(l); });
+$('#undoBtn').onclick = () => { const l = L.layers[L.layers.length - 1]; if (l) removeLayer(l); };
 $('#tuneBtn').onclick = () => setAutotune(!S.autotune);
 $('#beatBtn').onclick = () => openBand(true); $('#bandBtn').onclick = () => openBand(false);
 $('#exportBtn').onclick = exportMidi; $('#bounceBtn').onclick = bounce;
@@ -679,7 +723,7 @@ $('#wheel').addEventListener('click', e => { const r = wheel.getBoundingClientRe
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetKind && sheetKind !== 'wizard') closeSheet(); if (e.target.tagName === 'INPUT') return; if (e.code === 'Space' && !sheetKind) { e.preventDefault(); onPlayBtn(); } if (e.key === 'r' && !sheetKind) onRecBtn(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) liveAllOff(); else if (ac && ac.state !== 'running') ac.resume(); });
 
-function renderAll() { document.body.classList.toggle('easy', !S.pro); renderTop(); renderPads(); renderInst(); renderPitch(); renderMeters(); renderLayers(); }
+function renderAll() { document.body.classList.toggle('easy', !S.pro); document.body.classList.toggle('nodrums', !S.trigOn); renderTop(); renderPads(); renderInst(); renderPitch(); renderMeters(); renderLayers(); }
 renderAll(); requestAnimationFrame(frame);
 if (!window.isSecureContext) toast('Open Humbox over https (or localhost) so the mic can work.', 6000);
 if (!S.setup) openSheet('wizard');

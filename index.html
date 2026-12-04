@@ -12,7 +12,9 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="css/app.css?v=5">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="css/app.css?v=7">
 <title>Humbox — voice to music</title>
 </head>
 <body>
@@ -23,6 +25,7 @@
   <button id="pitchTgl" class="tgl pitch on" aria-pressed="true">Melody</button>
   <div class="spacer"></div>
   <div class="transport">
+    <span class="lcd" id="clock">0:00.0</span>
     <button id="bpmBtn" class="chip">90 BPM</button>
     <button id="metroBtn" class="icon" aria-label="Metronome" title="Metronome"></button>
     <button id="recBtn" class="rec" aria-label="Record a loop layer" title="Record">●</button>
@@ -56,25 +59,26 @@
   </section>
 </main>
 
-<section class="looper" aria-label="Looper">
+<section class="tracks" aria-label="Song and tracks">
   <div class="lrow">
     <div class="seg" id="barsSeg"></div>
-    <div class="layers" id="layers"><span class="empty-note">Tap ● and hum a melody — then tap <b>Add band</b> and Humbox plays chords, bass and drums that fit it. Can't beatbox? Tap <b>Add beat</b>.</span></div>
     <button id="tuneBtn" class="tgl tune on" aria-pressed="true" title="Autotune: snaps your recordings to the key and beat and adds studio sound">✨ Autotune <span>On</span></button>
     <button id="beatBtn">Add beat</button>
     <button id="bandBtn" class="primary" style="min-height:44px">Add band</button>
+    <div class="spacer"></div>
     <button id="undoBtn" disabled>Undo</button>
     <button id="exportBtn">Save MIDI</button>
     <button id="bounceBtn">Save audio</button>
   </div>
-  <canvas id="roll"></canvas>
+  <div class="nowrow"><span>Now</span><canvas id="roll"></canvas></div>
+  <div class="lanes" id="lanes"></div>
 </section>
 
 <div id="sheet" class="sheet" hidden><div class="card" id="card" role="dialog" aria-modal="true"></div></div>
 <div id="toast" class="toast" hidden></div>
 
-<script src="js/sound.js?v=5"></script>
-<script src="js/band.js?v=5"></script>
-<script src="js/app.js?v=5"></script>
+<script src="js/sound.js?v=7"></script>
+<script src="js/band.js?v=7"></script>
+<script src="js/app.js?v=7"></script>
 </body>
 </html>
