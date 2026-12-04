@@ -1,47 +1,35 @@
 # Humbox
 
-Free, open-source voice-to-MIDI. You hum, sing or beatbox, and it plays instruments, drums and chords, either live into your DAW or as a .mid file. It's one HTML file with no install, no account and no dependencies.
+**Free, open-source voice-to-MIDI.** Beatbox and it plays real drum machines. Hum or sing and it plays real instruments and chords, in key. Then loop it all into a track, right in your browser. Works on iPad, phone and desktop.
 
-## Features
+**Use it:** https://llamaboi55.github.io/humbox/ (on iPad: open in Safari, then Share → Add to Home Screen)
 
-- **Pitch to MIDI**: real-time pitch tracking (YIN) with key and scale lock across 18 scales, stickiness, stability, release, octave and transpose
-- **Detect key**: hum for a few seconds and it sets the key and scale for you
-- **Chords**: triad, 7th, add9, sus2, sus4, power or octaves, built from the scale, with close, open or low voicings and an optional bass note
-- **Pitch bend**: ± range you choose, for natural slides; or leave it off for a hard auto-tune snap. Glide (portamento) for the built-in synth.
-- **Triggers**: 8 beatbox pads plus a "singing" ignore class, trained on your own sounds (kNN on spectral features). Works untrained for kick, snare and hat. Velocity follows how hard you hit.
-- **Both mode**: pitch and triggers at the same time, with drum hits kept out of the pitch track
-- **Expression to CC**: Envelope (loudness), Vowel (oo → ah), Pitch and Breath, each with its own CC number and smoothing. Each can also drive the built-in filter, volume, resonance or reverb.
-- **16 built-in instruments**: Analog Lead, Square Lead, Chiptune, Sub Bass, 808 Bass, Reese Bass, Warm Pad, Strings, Pluck, Electric Piano, Bell, Organ, Flute, Brass, Choir, Marimba
-- **4 drum kits** (Trap 808, Boom Bap, Electro, Lo-fi) with 12 sounds, synthesized live
-- Reverb and tempo-synced delay
-- **Web MIDI out** to any port, with separate pitch and drum channels
-- **Recorder**: count-in, metronome, playback, quantized **.mid export** and **audio export**
-- Clickable keyboard, live note ring, pitch-trail display
-- Settings and training are saved in the browser. Profiles export and import as JSON.
+## What's inside
 
-## Run it
+- **Beatbox triggers** fire in ~8–13 ms (Fast mode), or ~23 ms in Accurate mode. Detection and drum playback both run on the real-time audio thread. 8 trainable pads plus a "singing" class so melodies never set off drums. Training warns you when two of your sounds are too alike. Works untrained for kick, snare and hat.
+- **Pitch to notes** uses the McLeod Pitch Method with octave-error guarding, a median filter, and a "settle before switching" rule, so glides don't spit out blips. Adjustable stickiness. IntelliBend and TruBend pitch-bend modes. 17 scales, auto key detection, and you can mute single notes on the wheel.
+- **Chords** from a single hummed note: triads, 7ths, add9, sus, power or octaves, with voicing options and a bass note.
+- **Expression trackers**: loudness plus aaa / ooo / eee mouth shapes, sent as MIDI CC. They can also drive built-in filter, volume or reverb.
+- **29 sounds**: Steinway grand, electric piano, organ, strings, cello, choir, flute, alto sax, trumpet, ocarina, marimba, vibes, kalimba, nylon guitar, 3 sampled basses and 12 synths (sub, 808, reese, acid, smooth lead, supersaw, square, chiptune, pad, pluck, FM bell, brass). Wind and bass sounds glide legato as you sing.
+- **5 drum machines**: TR-808, LinnDrum, CR-8000, RZ-1, MFB-512.
+- **Looper**: 1/2/4/8 bars or free, count-in, metronome, beat-snapping, layers with mute and undo. Export **MIDI** (one track per layer, short blips cleaned out) or **audio**.
+- **Web MIDI out** to any DAW (Chrome or Edge on desktop), with separate melody and drum channels.
+- Setup wizard, "hear yourself" monitor, works offline once loaded, and profiles export and import.
 
-The mic needs **https** or **localhost**:
+## Using it with a DAW
+Chrome or Edge on a computer: make a virtual MIDI port (Windows: loopMIDI; Mac: Audio MIDI Setup → IAC Driver → Device is online). Then go to Settings → MIDI out → Connect, and pick the port. Melody goes out on channel 1 and drums on channel 10. iPad Safari has no Web MIDI, so use **Save MIDI** and open the file in GarageBand, Logic or any DAW.
 
+## How it's tested
+The scripts in [`tests/`](tests) run the audio engine offline against real singing from the vocadito dataset (scored against pYIN) and against synthetic beatbox sets. Current numbers:
+- 85–89% of sung frames within 50 cents, with 0% octave errors
+- Kick/snare/hat/rim plus open-hat recognition: 86–97% after training, with no double triggers
+- 0–2 false drum hits per 9 s of singing in Both mode
+
+## Run locally
 ```
-python3 -m http.server 8000
-# open http://localhost:8000
+python3 -m http.server 8000   # then open http://localhost:8000
 ```
-
-Or push this folder to GitHub and turn on **Pages**. That gives you a free https link that works on your phone too.
-
-## Use it with a DAW
-
-Web MIDI works in Chrome or Edge on desktop.
-
-1. Make a virtual MIDI port. On Windows use [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html). On Mac, open Audio MIDI Setup → MIDI Studio → IAC Driver and tick "Device is online".
-2. Press **Connect MIDI** and pick the port.
-3. Arm a MIDI track in your DAW. Pitch goes out on channel 1 and drums on channel 10, and you can change both.
-
-Safari and iOS have no Web MIDI. On those, record a take and use **Save .mid** instead.
-
-**Use headphones.** Built-in sounds playing through speakers leak into the mic.
+The mic needs https or localhost.
 
 ## License
-
-MIT
+Code: MIT. Sample credits and licenses: see [CREDITS.md](CREDITS.md).
