@@ -4,6 +4,12 @@
 
 **Use it:** https://llamaboi55.github.io/humbox/ (on iPad: open in Safari, then Share → Add to Home Screen)
 
+## Made for people without an instrument
+- **Auto key:** just hum. Humbox works out your key in a few seconds and snaps every note to it, so even shaky singing sounds in tune. No music theory needed.
+- **Add band:** record a melody loop, pick a style (Pop, Hip-hop, Lo-fi, EDM, Rock, Ballad), and Humbox writes chords, a bassline and drums that fit your melody. Chords are chosen by dynamic programming over the chords in your key, scoring how well each fits your notes plus common progressions. The idea is inspired by Microsoft Research's MySong.
+- **Add beat:** can't beatbox? One tap gives you a drum loop to hum over.
+- **Easy mode** by default. MIDI out, expression controls and pitch bend live in Settings → Pro mode.
+
 ## What's inside
 
 - **Beatbox triggers** fire in ~8–13 ms (Fast mode), or ~23 ms in Accurate mode. Detection and drum playback both run on the real-time audio thread. 8 trainable pads plus a "singing" class so melodies never set off drums. Training warns you when two of your sounds are too alike. Works untrained for kick, snare and hat.
@@ -24,6 +30,7 @@ The scripts in [`tests/`](tests) run the audio engine offline against real singi
 - 85–89% of sung frames within 50 cents, with 0% octave errors
 - Kick/snare/hat/rim plus open-hat recognition: 86–97% after training, with no double triggers
 - 0–2 false drum hits per 9 s of singing in Both mode
+- Harmonizer (`tests/bandtest.js`): Twinkle Twinkle → C | Am | F | G; with no melody → I–IV–V–I
 
 ## Run locally
 ```

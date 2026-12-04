@@ -59,7 +59,9 @@
 <section class="looper" aria-label="Looper">
   <div class="lrow">
     <div class="seg" id="barsSeg"></div>
-    <div class="layers" id="layers"><span class="empty-note">Tap ● to record a loop. Beatbox the drums first, then hum a bassline and a melody on top.</span></div>
+    <div class="layers" id="layers"><span class="empty-note">Tap ● and hum a melody — then tap <b>Add band</b> and Humbox plays chords, bass and drums that fit it. Can't beatbox? Tap <b>Add beat</b>.</span></div>
+    <button id="beatBtn">Add beat</button>
+    <button id="bandBtn" class="primary" style="min-height:44px">Add band</button>
     <button id="undoBtn" disabled>Undo</button>
     <button id="exportBtn">Save MIDI</button>
     <button id="bounceBtn">Save audio</button>
@@ -71,6 +73,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="js/sound.js"></script>
+<script src="js/band.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

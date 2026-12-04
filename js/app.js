@@ -7,6 +7,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const NN = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const SCALES = { 'Major': [0, 2, 4, 5, 7, 9, 11], 'Minor': [0, 2, 3, 5, 7, 8, 10], 'Harmonic minor': [0, 2, 3, 5, 7, 8, 11], 'Melodic minor': [0, 2, 3, 5, 7, 9, 11], 'Dorian': [0, 2, 3, 5, 7, 9, 10], 'Phrygian': [0, 1, 3, 5, 7, 8, 10], 'Lydian': [0, 2, 4, 6, 7, 9, 11], 'Mixolydian': [0, 2, 4, 5, 7, 9, 10], 'Locrian': [0, 1, 3, 5, 6, 8, 10], 'Major pentatonic': [0, 2, 4, 7, 9], 'Minor pentatonic': [0, 3, 5, 7, 10], 'Blues': [0, 3, 5, 6, 7, 10], 'Phrygian dominant': [0, 1, 4, 5, 7, 8, 10], 'Hungarian minor': [0, 2, 3, 6, 7, 8, 11], 'Japanese': [0, 1, 5, 7, 8], 'Whole tone': [0, 2, 4, 6, 8, 10], 'Chromatic': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] };
 const SLOTS = { kick: 'Kick', snare: 'Snare', hhc: 'Closed hat', hho: 'Open hat', clap: 'Clap', tomlo: 'Low tom', tomhi: 'High tom', rim: 'Rim', cow: 'Cowbell', crash: 'Crash', shaker: 'Shaker', boom: '808 boom' };
+const GMN = { kick: 36, snare: 38, hhc: 42, hho: 46, clap: 39, tomlo: 45, tomhi: 50, rim: 37, cow: 56, crash: 49, shaker: 70, boom: 35 };
 const KITS = ['TR-808', 'LinnDrum', 'CR-8000', 'RZ-1', 'MFB-512'];
 const KITDESC = { 'TR-808': 'Hip-hop, trap', 'LinnDrum': '80s pop', 'CR-8000': 'Vintage Roland', 'RZ-1': 'Lo-fi, crunchy', 'MFB-512': 'Electro, techno' };
 const TRACK = [['ENV', 'Loudness'], ['AAA', 'Open mouth'], ['OOO', 'Round lips'], ['EEE', 'Wide smile'], ['PITCH', 'How high']];
@@ -24,7 +25,7 @@ const ICON = {
   Bass: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3fe0c5" stroke-width="2" stroke-linecap="round"><path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/></svg>',
   Synth: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3fe0c5" stroke-width="2" stroke-linejoin="round"><path d="M3 17V7l5 10V7l5 10V7l5 10V7"/></svg>',
 };
-const DEF = { v: 2, setup: false, trigOn: true, pitchOn: true, gain: 1.5, gate: -52, sens: 0.5, strict: 0.5, win: 12, trigHold: 90,
+const DEF = { v: 2, setup: false, pro: false, autoKey: true, bandStyle: 'pop', trigOn: true, pitchOn: true, gain: 1.5, gate: -52, sens: 0.5, strict: 0.5, win: 12, trigHold: 90,
   key: 0, scale: 'Major', mute: [], octave: 0, lo: 28, hi: 100, clar: 0.75, stick: 0.4, release: 40, bend: 'off', bendRange: 2, retrig: true,
   chords: false, chordType: 'triad', voicing: 'close', bass: false, inst: 'piano', kit: 'TR-808', instVol: 0.9, drumVol: 0.9, rev: 0.22, del: 0, internal: true, monitor: 0,
   pads: [['Kick', 'kick', 36], ['Snare', 'snare', 38], ['Hi-hat', 'hhc', 42], ['Open hat', 'hho', 46], ['Clap', 'clap', 39], ['Tom', 'tomlo', 45], ['Rim', 'rim', 37], ['Crash', 'crash', 49]].map(([name, slot, note]) => ({ name, slot, note, fixedVel: false })),
@@ -77,11 +78,15 @@ async function startAudio(withMic) {
   })();
 }
 function stopMic() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; micOn = false; liveAllOff(); renderTop(); }
+let keyLock = false, akHist = new Float32Array(12), akN = 0;
+const CHROM = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const listeningForKey = () => S.autoKey && !keyLock;
+function lockKey(key, minor, why) { S.key = key; S.scale = minor ? 'Minor' : 'Major'; S.mute = []; keyLock = true; save(); sendParams(); renderPitch(); toast(`Key: ${NN[key]} ${minor ? 'minor' : 'major'}${why ? ' — ' + why : ''}`, 3200); }
 function mode() { return S.trigOn && S.pitchOn ? 'both' : S.trigOn ? 'triggers' : S.pitchOn ? 'pitch' : 'none'; }
 function sendParams() {
   if (!node) return;
   node.port.postMessage({ type: 'params', p: { mode: mode(), gate: S.gate, sens: S.sens, strict: S.strict, win: S.win, trigHold: S.trigHold, pads: S.pads.map(p => ({ slot: p.slot, fixedVel: p.fixedVel })),
-    internal: S.internal, drumVol: S.drumVol, key: S.key, scale: SCALES[S.scale], mute: S.mute, lo: S.lo, hi: S.hi, transpose: S.octave * 12, clar: S.clar, stick: S.stick, release: S.release,
+    internal: S.internal, drumVol: S.drumVol, key: S.key, scale: listeningForKey() ? CHROM : SCALES[S.scale], mute: listeningForKey() ? [] : S.mute, lo: S.lo, hi: S.hi, transpose: S.octave * 12, clar: S.clar, stick: S.stick, release: S.release,
     bend: S.bend, bendRange: S.bendRange, retrig: S.retrig, monitor: S.monitor } });
 }
 function sendTrain() { if (!node) return; node.port.postMessage({ type: 'trainset', sets: TS, peaks: TS.map(a => a.length ? a.reduce((s, x) => s + x.peakDb, 0) / a.length : null) }); }
@@ -148,7 +153,8 @@ function onWorklet(m) {
   if (m.type !== 'ev') return;
   for (const e of m.ev) {
     switch (e.type) {
-      case 'ui': UI = e; ccOut(e.cc); if (keyDet && e.mf != null && e.clar > 0.8) keyHist[((Math.round(e.mf - S.octave * 12) % 12) + 12) % 12] += 1; wizTick(); break;
+      case 'ui': UI = e; if (S.pro) ccOut(e.cc);
+        if (listeningForKey() && S.pitchOn && e.mf != null && e.clar > 0.8) { akHist[((Math.round(e.mf) % 12) + 12) % 12]++; if (++akN >= 220) { const k = HBBand.detectKey([...akHist].map((d, n) => ({ n, d }))); lockKey(k.key, k.minor, 'notes now snap to it'); } } if (keyDet && e.mf != null && e.clar > 0.8) keyHist[((Math.round(e.mf - S.octave * 12) % 12) + 12) % 12] += 1; wizTick(); break;
       case 'trig': onTrig(e.pad, e.vel, e.at); break;
       case 'on': liveNoteOn(e.note, e.vel, !!e.legato, e.at ?? e.time); break;
       case 'off': liveNoteOff(e.note, !!e.legato, e.time); break;
@@ -217,6 +223,7 @@ function finishRec(manual) {
     name: hasNotes && hasDrums ? info.label + ' + drums' : hasNotes ? info.label : 'Drums', color: hasNotes ? '#3fe0c5' : '#ff6b4a', player: HBSound.createPlayer() };
   layer.player.set(r.inst); layer.player.poly = r.chords || !info.mono;
   L.layers.push(layer);
+  if (hasNotes && listeningForKey()) { const k = HBBand.detectKey(notesOf(layer)); lockKey(k.key, k.minor, 'from your melody'); }
   if (!len) { L.playing = false; stopTimer(); }
   renderLayers(); renderTop();
 }
@@ -247,6 +254,7 @@ function tick() {
 }
 function play(l, e, at) {
   if (e.type === 'trig') { const p = S.pads[e.pad]; if (!p) return; if (S.internal) node.port.postMessage({ type: 'drum', slot: p.slot, vel: e.vel, when: at }); midi([0x90 | (S.drumCh - 1), p.note, e.vel], at); midi([0x80 | (S.drumCh - 1), p.note, 0], at + 0.06); setTimeout(() => { padHit[e.pad] = performance.now(); padVel[e.pad] = e.vel; }, (at - ac.currentTime) * 1000); }
+  else if (e.type === 'drum') { if (S.internal) node.port.postMessage({ type: 'drum', slot: e.slot, vel: e.vel, when: at }); const gm = GMN[e.slot] || 36; midi([0x90 | (S.drumCh - 1), gm, e.vel], at); midi([0x80 | (S.drumCh - 1), gm, 0], at + 0.06); }
   else if (e.type === 'on') { if (S.internal) l.player.noteOn(e.n, e.vel, at, !!e.lg); midi([0x90 | (S.pitchCh - 1), e.n, e.vel], at); }
   else if (e.type === 'off') { if (S.internal) l.player.noteOff(e.n, at, !!e.lg); midi([0x80 | (S.pitchCh - 1), e.n, 0], at); }
   else if (e.type === 'bend') { setTimeout(() => l.player.bend(e.s), Math.max(0, (at - ac.currentTime) * 1000)); }
@@ -261,6 +269,37 @@ function onPlayBtn() {
 }
 function stopLoop() { if (L.rec) finishRec(false); L.playing = false; stopTimer(); if (node) node.port.postMessage({ type: 'stopSched' }); for (const l of L.layers) l.player.allOff(); renderTop(); }
 
+
+/* ================= band: chords, bass and drums written for your melody ================= */
+const PARTCOL = { chords: '#7aa2ff', bass: '#3fc6e0', drums: '#ff6b4a' };
+function notesOf(l) { const out = [], on = new Map(); for (const e of l.events) { if (e.type === 'on') on.set(e.n, e); else if (e.type === 'off' && on.has(e.n)) { const s = on.get(e.n); on.delete(e.n); out.push({ n: e.n, t: s.t, d: Math.max(0.03, e.t - s.t) }); } } return out; }
+function melodyNotes() { return L.layers.filter(l => !l.band && !l.free).flatMap(notesOf); }
+let bandParts = { chords: true, bass: true, drums: true }, lastBand = null;
+function openBand(beatOnly) {
+  const hasDrums = L.layers.some(l => l.events.some(e => e.type === 'trig' || e.type === 'drum'));
+  bandParts = beatOnly ? { chords: false, bass: false, drums: true } : { chords: true, bass: true, drums: !hasDrums };
+  openSheet('band', beatOnly);
+}
+async function makeBand() {
+  if (!ac) { if (!(await startAudio(false))) return; }
+  if (S.bars === 'free') { if (L.layers.length) { toast('The band needs a loop. Clear the free take first.'); return; } S.bars = 2; }
+  const st = HBBand.STYLES[S.bandStyle], fresh = !L.layers.length;
+  if (fresh) setBpm(st.bpm);
+  const mel = melodyNotes(); let key = S.key, minor = HBBand.MINORISH.includes(S.scale);
+  if (mel.length && listeningForKey()) { const k = HBBand.detectKey(mel); key = k.key; minor = k.minor; lockKey(key, minor, 'from your melody'); }
+  const gen = HBBand.generate({ melody: mel, key, minor, bpm: S.bpm, bars: S.bars, style: S.bandStyle, parts: bandParts });
+  // replace earlier band parts of the same kind
+  for (const part of Object.keys(bandParts)) if (bandParts[part]) for (const l of L.layers.filter(x => x.band === part)) { l.player.allOff(); L.layers.splice(L.layers.indexOf(l), 1); }
+  const now = ac.currentTime;
+  if (!L.playing) { L.origin = now + 0.08; L.schedTo = now; L.clickTo = L.origin; L.countEnd = L.origin; L.playing = true; for (const l of L.layers) if (!l.free) l.from = L.origin; startTimer(); }
+  for (const g of gen.layers) {
+    const player = HBSound.createPlayer(); if (g.inst) { await player.set(g.inst); player.poly = true; }
+    L.layers.push({ id: L.nextId++, events: g.events, inst: g.inst || S.inst, len: loopLen(), free: false, from: now, muted: false, band: g.part, name: `${st.label} ${g.name.toLowerCase()}`, color: PARTCOL[g.part], player });
+  }
+  lastBand = gen; renderLayers(); renderTop(); if (sheetKind === 'band') renderSheet();
+  toast(gen.layers.some(l => l.part === 'chords') ? `Chords: ${gen.chords.join(' – ')}` : `${st.label} beat added`, 3500);
+}
+
 /* ================= MIDI file export ================= */
 function buildMidi() {
   const PPQ = 480, tps = S.bpm * PPQ / 60, vlq = n => { const b = [n & 127]; while (n >>= 7) b.unshift((n & 127) | 128); return b; }, str = s => [...s].map(c => c.charCodeAt(0) & 127);
@@ -271,7 +310,7 @@ function buildMidi() {
     // clean-up: drop blips shorter than 30 ms
     const opens = new Map(), drop = new Set(); l.events.forEach((e, i) => { if (e.type === 'on') opens.set(e.n, i); else if (e.type === 'off' && opens.has(e.n)) { const j = opens.get(e.n); if (e.t - l.events[j].t < 0.03) { drop.add(i); drop.add(j); } opens.delete(e.n); } });
     const notes = [], drums = [];
-    l.events.forEach((e, i) => { if (drop.has(i)) return; const tk = Math.max(0, Math.round(e.t * tps)); if (e.type === 'trig') { const p = S.pads[e.pad]; drums.push([tk, 0x90 | (S.drumCh - 1), p.note, e.vel], [tk + 60, 0x80 | (S.drumCh - 1), p.note, 0]); }
+    l.events.forEach((e, i) => { if (drop.has(i)) return; const tk = Math.max(0, Math.round(e.t * tps)); if (e.type === 'trig' || e.type === 'drum') { const nn = e.type === 'drum' ? GMN[e.slot] || 36 : S.pads[e.pad].note; drums.push([tk, 0x90 | (S.drumCh - 1), nn, e.vel], [tk + 60, 0x80 | (S.drumCh - 1), nn, 0]); }
       else if (e.type === 'on') notes.push([tk, 0x90 | (S.pitchCh - 1), e.n, e.vel]); else if (e.type === 'off') notes.push([tk, 0x80 | (S.pitchCh - 1), e.n, 0]);
       else if (e.type === 'bend') { const v = clamp(Math.round(8192 + e.s / S.bendRange * 8191), 0, 16383); notes.push([tk, 0xE0 | (S.pitchCh - 1), v & 127, v >> 7]); } });
     for (const [list, nm] of [[notes, l.name], [drums, 'Drums']]) { if (!list.length) continue; list.sort((a, b) => a[0] - b[0] || ((a[1] & 0xF0) === 0x80 ? -1 : 1));
@@ -306,7 +345,7 @@ function toggleKeyDetect() {
   keyDet = false; clearTimeout(keyTimer); renderPitch();
   if (keyHist.reduce((a, c) => a + c) < 40) { toast('Not enough singing heard. Try again.'); return; }
   let best = [-2, 0, 'Major']; for (let k = 0; k < 12; k++) { const r = [...keyHist.slice(k), ...keyHist.slice(0, k)], cM = corr(r, KMAJ), cm = corr(r, KMIN); if (cM > best[0]) best = [cM, k, 'Major']; if (cm > best[0]) best = [cm, k, 'Minor']; }
-  S.key = best[1]; S.scale = best[2]; S.mute = []; save(); sendParams(); renderPitch(); toast(`Key: ${NN[S.key]} ${S.scale.toLowerCase()}`);
+  S.autoKey = true; lockKey(best[1], best[2] === 'Minor');
 }
 
 /* ================= rendering ================= */
@@ -334,14 +373,14 @@ function renderPads() {
 }
 function renderInst() { const i = HBSound.byKey[S.inst]; $('#instName').textContent = i.label; $('#instIco').innerHTML = ICON[i.group] || ''; $('#instSub').textContent = i.group + (i.mono ? ' · smooth legato' : '') + ' · tap to change'; }
 function renderPitch() {
-  $('#keyBtn').textContent = `${NN[S.key]} ${S.scale}`; $('#octTxt').textContent = 'Oct ' + (S.octave > 0 ? '+' : '') + S.octave;
+  $('#keyBtn').textContent = listeningForKey() ? 'Key: listening…' : (S.autoKey ? 'Auto · ' : '') + `${NN[S.key]} ${S.scale}`; $('#octTxt').textContent = 'Oct ' + (S.octave > 0 ? '+' : '') + S.octave;
   $('#chordBtn').textContent = S.chords ? 'Chords: ' + ({ triad: 'triads', seventh: '7ths', add9: 'add9', sus2: 'sus2', sus4: 'sus4', power: 'power', octave: 'octaves' }[S.chordType]) : 'Chords off'; $('#chordBtn').classList.toggle('on-acc', S.chords);
   $('#bendBtn').textContent = { off: 'Bend off', intelli: 'IntelliBend', tru: 'TruBend' }[S.bend]; $('#bendBtn').classList.toggle('on-acc', S.bend !== 'off');
   $('#detectBtn').textContent = keyDet ? 'Listening… tap to set key' : 'Detect key'; $('#detectBtn').classList.toggle('on-acc', keyDet);
 }
 function renderMeters() { $('#meters').innerHTML = TRACK.map(([l, d], i) => `<button class="meter ${S.cc[i].on ? '' : 'off'}" data-m="${i}" aria-label="${l} ${d}"><span class="bar"><i id="mb${i}"></i></span><b>${l}</b><small>CC ${S.cc[i].num}</small></button>`).join(''); }
 function renderLayers() {
-  const el = $('#layers'); if (!L.layers.length) { el.innerHTML = '<span class="empty-note">Tap ● to record a loop. Beatbox the drums first, then hum a bassline and a melody on top.</span>'; return; }
+  const el = $('#layers'); if (!L.layers.length) { el.innerHTML = '<span class="empty-note">Tap ● and hum a melody — then tap <b>Add band</b> and Humbox plays chords, bass and drums that fit it. Can&rsquo;t beatbox? Tap <b>Add beat</b>.</span>'; return; }
   el.innerHTML = L.layers.map(l => `<button class="layer ${l.muted ? 'muted' : ''}" data-l="${l.id}" title="Tap to mute"><i style="background:${l.color}"></i>${esc(l.name)}</button>`).join('');
   $('#undoBtn').disabled = false;
 }
@@ -349,7 +388,7 @@ const wheel = $('#wheelC'), wc = wheel.getContext('2d'), roll = $('#roll'), rc =
 function fit(c, g) { const r = c.getBoundingClientRect(), d = devicePixelRatio || 1; if (c.width !== Math.round(r.width * d) || c.height !== Math.round(r.height * d)) { c.width = Math.round(r.width * d); c.height = Math.round(r.height * d); } g.setTransform(d, 0, 0, d, 0, 0); return [r.width, r.height]; }
 function drawWheel() {
   const [W, H] = fit(wheel, wc), cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 4, ri = R * 0.6; wc.clearRect(0, 0, W, H);
-  const sc = SCALES[S.scale], act = UI.note >= 0 ? ((UI.note % 12) + 12) % 12 : -1;
+  const sc = listeningForKey() ? CHROM : SCALES[S.scale], act = UI.note >= 0 ? ((UI.note % 12) + 12) % 12 : -1;
   for (let i = 0; i < 12; i++) {
     const pc = (S.key + i) % 12, inS = sc.includes(i), muted = S.mute.includes(pc), a0 = -Math.PI / 2 + (i - .47) * Math.PI / 6, a1 = -Math.PI / 2 + (i + .47) * Math.PI / 6;
     wc.beginPath(); wc.arc(cx, cy, R, a0, a1); wc.arc(cx, cy, ri, a1, a0, true); wc.closePath();
@@ -376,7 +415,7 @@ function drawRoll() {
   rc.fillStyle = '#ffffff06'; rc.fillRect(0, H - drumH, W, drumH);
   const drawEvents = (evs, base, col, alpha) => { const on = new Map(); rc.globalAlpha = alpha;
     for (const e of evs) { if (e.type === 'on') on.set(e.n, e.t); else if (e.type === 'off' && on.has(e.n)) { const s = on.get(e.n); on.delete(e.n); rc.fillStyle = col; rc.fillRect(x(base + s), y(e.n), Math.max(2, x(base + e.t) - x(base + s)), Math.max(3, nh - 1)); }
-      else if (e.type === 'trig') { rc.fillStyle = '#ff6b4a'; rc.fillRect(x(base + e.t) - 1.5, H - drumH + 3 + (e.pad % 4) * 4, 3, 5); } } rc.globalAlpha = 1; };
+      else if (e.type === 'trig' || e.type === 'drum') { const lane = e.type === 'drum' ? ({ kick: 0, snare: 1, clap: 1, hhc: 2, hho: 3, shaker: 3 }[e.slot] ?? 2) : e.pad % 4; rc.fillStyle = '#ff6b4a'; rc.fillRect(x(base + e.t) - 1.5, H - drumH + 3 + lane * 4, 3, 5); } } rc.globalAlpha = 1; };
   if (loopView && L.playing) for (const l of L.layers) if (!l.muted && !l.free) drawEvents(l.events, t0, l.color, .55);
   if (loopView && !L.playing && L.layers.length) for (const l of L.layers) drawEvents(l.events, 0, l.color, .55);
   if (L.rec && now >= L.rec.start) drawEvents(L.rec.events, L.rec.start, '#ffcf5a', .9);
@@ -411,7 +450,7 @@ function renderSheet() {
     h = head('Drum kit', 'Classic drum machines. Your trained sounds stay the same when you switch.') + `<div class="grid">${KITS.map(n => `<button class="opt trig ${S.kit === n ? 'sel' : ''}" data-kit="${n}"><b>${n}</b><small>${KITDESC[n]}</small></button>`).join('')}</div>`;
   } else if (k === 'key') {
     h = head('Key & scale', 'Notes snap to this scale, which makes wobbly singing sound in tune. Tap notes on the wheel to mute them.') +
-      `<h4>Key</h4><div class="grid" style="grid-template-columns:repeat(6,1fr)">${NN.map((n, i) => `<button class="opt ${S.key === i ? 'sel' : ''}" data-key="${i}" style="align-items:center"><b>${n}</b></button>`).join('')}</div>
+      `<div class="grid" style="grid-template-columns:1fr"><button class="opt ${S.autoKey ? 'sel' : ''}" data-act="autokey"><b>Auto: find my key</b><small>${S.autoKey ? (keyLock ? 'Found: ' + NN[S.key] + ' ' + S.scale.toLowerCase() + ' · tap to listen again' : 'Listening… just hum') : 'Best if you don\'t know music theory'}</small></button></div><h4>Or choose a key</h4><div class="grid" style="grid-template-columns:repeat(6,1fr)">${NN.map((n, i) => `<button class="opt ${S.key === i ? 'sel' : ''}" data-key="${i}" style="align-items:center"><b>${n}</b></button>`).join('')}</div>
       <h4>Scale</h4><div class="grid">${Object.keys(SCALES).map(s => `<button class="opt ${S.scale === s ? 'sel' : ''}" data-scale="${s}"><b>${s}</b></button>`).join('')}</div>
       <div class="btns"><button data-act="detect">Detect key from my voice</button></div>`;
   } else if (k === 'bpm') {
@@ -433,7 +472,7 @@ function renderSheet() {
       <div class="row"><label>Fixed velocity (ignore how hard you hit)</label>${sw('fixedVel', p.fixedVel)}</div>`;
   } else if (k === 'settings') {
     h = head('Settings') +
-      `<h4>Microphone</h4>${range('gain', 'Mic boost', 0.5, 8, 0.1, S.gain, FMT.gain)}${range('gate', 'Noise gate', -80, -20, 1, S.gate, FMT.gate)}
+      `<div class="row"><label><b>Pro mode</b><br><span class="small">MIDI out to a DAW, expression controls, pitch bend</span></label>${sw('pro', S.pro)}</div><h4>Microphone</h4>${range('gain', 'Mic boost', 0.5, 8, 0.1, S.gain, FMT.gain)}${range('gate', 'Noise gate', -80, -20, 1, S.gate, FMT.gate)}
       <div class="btns"><button data-act="autogate">Set gate automatically</button></div>
       ${range('monitor', 'Hear yourself (headphones only)', 0, 1, 0.01, S.monitor, FMT.pct)}
       <h4>Drums</h4>${range('sens', 'Hit sensitivity', 0, 1, 0.01, S.sens, FMT.pct)}
@@ -443,21 +482,28 @@ function renderSheet() {
       <h4>Melody</h4>${range('clar', 'Pick up soft or breathy notes', 0.55, 0.95, 0.01, S.clar, FMT.clar)}${range('stick', 'Stickiness (steadier notes)', 0, 1, 0.01, S.stick, FMT.pct)}
       ${range('release', 'Note release', 10, 200, 5, S.release, FMT.ms)}
       <div class="row"><label>New note on each syllable</label>${sw('retrig', S.retrig)}</div>
-      <div class="row"><label>Pitch bend</label><div class="seg">${[['off', 'Off'], ['intelli', 'IntelliBend'], ['tru', 'TruBend']].map(([b, l]) => `<button data-bend="${b}" class="${S.bend === b ? 'sel' : ''}">${l}</button>`).join('')}</div></div>
-      ${range('bendRange', 'Bend range (match your synth)', 1, 12, 1, S.bendRange, v => '±' + v)}
+      ${S.pro ? `<div class="row"><label>Pitch bend</label><div class="seg">${[['off', 'Off'], ['intelli', 'IntelliBend'], ['tru', 'TruBend']].map(([b, l]) => `<button data-bend="${b}" class="${S.bend === b ? 'sel' : ''}">${l}</button>`).join('')}</div></div>
+      ${range('bendRange', 'Bend range (match your synth)', 1, 12, 1, S.bendRange, v => '±' + v)}` : ''}
       <div class="row"><label>Chord type</label><select data-sel="chordType">${[['triad', 'Triads'], ['seventh', '7ths'], ['add9', 'Add 9'], ['sus2', 'Sus 2'], ['sus4', 'Sus 4'], ['power', 'Power'], ['octave', 'Octaves']].map(([v, l]) => `<option value="${v}" ${S.chordType === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="row"><label>Chord voicing</label><select data-sel="voicing">${[['close', 'Close'], ['open', 'Open'], ['low', 'Low']].map(([v, l]) => `<option value="${v}" ${S.voicing === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="row"><label>Add bass note to chords</label>${sw('bass', S.bass)}</div>
       <h4>Sound</h4><div class="row"><label>Built-in sounds (turn off when using a DAW)</label>${sw('internal', S.internal)}</div>
       ${range('instVol', 'Instrument volume', 0, 1.5, 0.01, S.instVol, FMT.pct)}${range('drumVol', 'Drum volume', 0, 1.5, 0.01, S.drumVol, FMT.pct)}
       ${range('rev', 'Reverb', 0, 1, 0.01, S.rev, FMT.pct)}${range('del', 'Echo', 0, 0.8, 0.01, S.del, FMT.pct)}
-      <h4>MIDI out <span class="small">(Chrome or Edge on a computer; iPad Safari has no Web MIDI, so use Save MIDI)</span></h4>
+      ${S.pro ? `<h4>MIDI out <span class="small">(Chrome or Edge on a computer; iPad Safari has no Web MIDI, so use Save MIDI)</span></h4>
       <div class="row"><label>Output</label><select data-act-sel="midiOut"><option value="">None</option>${midiAccess ? [...midiAccess.outputs.values()].map(o => `<option value="${esc(o.id)}" ${S.midiOut === o.id ? 'selected' : ''}>${esc(o.name)}</option>`).join('') : ''}</select><button data-act="midi">${midiAccess ? 'Refresh' : 'Connect'}</button></div>
       <div class="row"><label>Melody channel</label><input type="number" min="1" max="16" data-num="pitchCh" value="${S.pitchCh}"></div><div class="row"><label>Drum channel</label><input type="number" min="1" max="16" data-num="drumCh" value="${S.drumCh}"></div>
       ${TRACK.map(([l], i) => `<div class="row"><label>${l} → CC</label><input type="number" min="0" max="127" data-ccnum="${i}" value="${S.cc[i].num}"><select data-cctgt="${i}">${[['none', 'No built-in effect'], ['filter', 'Built-in: filter'], ['volume', 'Built-in: volume'], ['reverb', 'Built-in: reverb']].map(([v, t]) => `<option value="${v}" ${S.cc[i].target === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}
-      <h4>Recording</h4>${range('latency', 'Latency compensation', 0, 80, 1, S.latency, FMT.ms)}
+      <h4>Recording</h4>${range('latency', 'Latency compensation', 0, 80, 1, S.latency, FMT.ms)}` : ''}
       <h4>Profile</h4><div class="btns"><button data-act="export">Export profile</button><label class="opt" style="min-height:44px;justify-content:center;border:1px solid var(--line);border-radius:12px;padding:0 14px;cursor:pointer">Import profile<input type="file" accept=".json,application/json" data-act-file="import" hidden></label><button data-act="wizard">Run setup again</button><button data-act="reset" class="danger">Reset everything</button></div>
       <h4>About</h4><p class="small">Humbox is free and open source (MIT). Piano: Splendid Grand Piano (AKAI, public domain). Other instruments: FluidR3 GM by Frank Wen (CC BY 3.0). Drum machines: public-domain samples via smpldsnds. Code and credits: github.com/llamaboi55/humbox</p>`;
+  } else if (k === 'band') {
+    const beatOnly = sheetArg, mel = melodyNotes().length;
+    h = head(beatOnly ? 'Add a beat' : 'Add a band', beatOnly ? 'Pick a style and Humbox drops in a drum loop. Hum or sing over it.' : mel ? 'Humbox writes chords, a bassline and drums that fit the melody you recorded.' : 'No melody yet. Humbox will play a backing track in your key to sing over. Record a melody first and the chords will follow it.') +
+      `<h4>Style</h4><div class="grid">${Object.entries(HBBand.STYLES).map(([k2, st]) => `<button class="opt ${S.bandStyle === k2 ? 'sel' : ''}" data-style="${k2}"><b>${st.label}</b><small>${st.desc} · ${st.bpm} BPM</small></button>`).join('')}</div>` +
+      (beatOnly ? '' : `<h4>Parts</h4>${['chords', 'bass', 'drums'].map(p2 => `<div class="row"><label>${{ chords: 'Chords', bass: 'Bassline', drums: 'Drums' }[p2]}</label>${`<button class="switch ${bandParts[p2] ? 'on' : ''}" data-part="${p2}" role="switch" aria-checked="${bandParts[p2]}"></button>`}</div>`).join('')}`) +
+      `<div class="btns"><button class="primary" data-act="makeband">${lastBand && !beatOnly ? 'Make it again' : beatOnly ? 'Add beat' : 'Make the band'}</button></div>` +
+      (lastBand && lastBand.chords.length && !beatOnly ? `<p>Chords: <b style="color:var(--ink)">${lastBand.chords.join(' – ')}</b> in ${NN[lastBand.key]} ${lastBand.minor ? 'minor' : 'major'}. Tap again for a different style.</p>` : '');
   } else if (k === 'wizard') { h = wizardHTML(); }
   card.innerHTML = h; card.classList.toggle('wizard', k === 'wizard');
 }
@@ -467,15 +513,20 @@ card.addEventListener('click', async e => {
   if (d.act === 'close') return closeSheet();
   if (d.inst) { await startAudio(false); setInstrument(d.inst); renderSheet(); return; }
   if (d.kit) { S.kit = d.kit; save(); await startAudio(false); await loadKit(S.kit); renderPads(); renderSheet(); setTimeout(() => ['kick', 'hhc', 'snare', 'hhc'].forEach((s, i) => setTimeout(() => node.port.postMessage({ type: 'drum', slot: s, vel: 105 }), i * 180)), 50); return; }
-  if (d.key) { S.key = +d.key; S.mute = []; afterPitchChange(); renderSheet(); return; }
-  if (d.scale) { S.scale = d.scale; S.mute = []; afterPitchChange(); renderSheet(); return; }
+  if (d.key) { S.key = +d.key; S.mute = []; S.autoKey = false; keyLock = true; afterPitchChange(); renderSheet(); return; }
+  if (d.scale) { S.scale = d.scale; S.mute = []; S.autoKey = false; keyLock = true; afterPitchChange(); renderSheet(); return; }
   if (d.bpm) { setBpm(S.bpm + +d.bpm); renderSheet(); return; }
+  if (d.style) { S.bandStyle = d.style; save(); renderSheet(); return; }
+  if (d.part) { bandParts[d.part] = !bandParts[d.part]; renderSheet(); return; }
   if (d.win) { S.win = +d.win; save(); sendParams(); renderSheet(); return; }
   if (d.bend) { S.bend = d.bend; save(); sendParams(); renderPitch(); renderSheet(); return; }
   if (d.slot) { const p = S.pads[sheetArg]; p.slot = d.slot; p.note = { kick: 36, snare: 38, hhc: 42, hho: 46, clap: 39, tomlo: 45, tomhi: 50, rim: 37, cow: 56, crash: 49, shaker: 70, boom: 35 }[d.slot]; save(); sendParams(); renderPads(); renderSheet(); if (node) node.port.postMessage({ type: 'drum', slot: d.slot, vel: 110 }); return; }
+  if (d.sw === 'pro') { S.pro = !S.pro; save(); renderAll(); renderSheet(); if (!S.pro) { HBSound.setMod('reset'); if (S.bend !== 'off') { S.bend = 'off'; sendParams(); } } return; }
   if (d.sw) { if (sheetKind === 'pad' && d.sw === 'fixedVel') S.pads[sheetArg].fixedVel = !S.pads[sheetArg].fixedVel; else S[d.sw] = !S[d.sw]; save(); sendParams(); applySound(); renderTop(); renderPitch(); if (d.sw === 'internal' && !S.internal) liveAllOff(); renderSheet(); return; }
   switch (d.act) {
     case 'detect': closeSheet(); toggleKeyDetect(); break;
+    case 'makeband': await makeBand(); break;
+    case 'autokey': S.autoKey = true; keyLock = false; akHist.fill(0); akN = 0; save(); sendParams(); renderPitch(); renderSheet(); toast('Hum for a few seconds and Humbox will find your key.'); break;
     case 'tap': { const t = performance.now(); taps = taps.filter(x => t - x < 2500); taps.push(t); if (taps.length >= 3) { const iv = (taps[taps.length - 1] - taps[0]) / (taps.length - 1); setBpm(Math.round(60000 / iv)); renderSheet(); } break; }
     case 'train': if (training && training.pad === sheetArg) stopTrain(); else if (startTrain(sheetArg)) renderSheet(); break;
     case 'addmore': if (startTrain(sheetArg, 6, true)) renderSheet(); break;
@@ -529,7 +580,7 @@ function wizardHTML() {
   if (st === 'sing') { const n = TS[8].length; return dots + `<h3>Hum or sing a few notes</h3><p>Sing anything for a few seconds: a few different notes and words. This teaches Humbox that singing isn't a drum.</p>${lvl}<div class="samples">${Array.from({ length: 8 }, (_, k) => `<i class="${k < n ? 'f' : ''}"></i>`).join('')}</div><div class="btns"><button class="primary" data-act="singgo" ${training ? 'disabled' : ''}>${training ? 'Listening…' : n ? 'Again' : 'Start'}</button><button data-act="next">${n ? 'Next' : 'Skip'}</button></div>`; }
   if (['kick', 'snare', 'hhc'].includes(st)) { let pi = S.pads.findIndex(p => p.slot === st); if (pi < 0) pi = ['kick', 'snare', 'hhc'].indexOf(st); const n = TS[pi].length, tr = training && training.pad === pi, nm = { kick: 'kick drum', snare: 'snare', hhc: 'hi-hat' }[st];
     return dots + `<h3>Your ${nm} sound</h3><p>Press record, then say ${SAY[st]} 8 times with short gaps.</p><button class="big-rec ${tr ? 'on' : ''}" data-act="wtrain">${tr ? 'Listening…<br>' + training.got + '/8' : n ? 'Redo' : 'Record'}</button><div class="samples">${Array.from({ length: 8 }, (_, k) => `<i class="${k < (tr ? training.got : n) ? 'f' : ''}"></i>`).join('')}</div><div class="btns"><button class="primary" data-act="next">${n ? 'Next' : 'Skip'}</button></div>`; }
-  return dots + `<h3>You're set</h3><p>Try it now: beatbox a beat, then hum a tune. To build a track, tap <b>●</b> and record a drum loop, then record a bassline and a melody on top.</p><p>Tap the instrument card to swap sounds, and the key button to change key. Each drum pad can learn more sounds.</p><div class="btns"><button class="primary" data-act="finish">Start playing</button></div>`;
+  return dots + `<h3>You're set</h3><p><b>No instrument needed.</b> Hum a tune and it plays on any instrument, in key. Humbox finds your key on its own.</p><p>To make a song: tap <b>●</b> and hum a melody loop, then tap <b>Add band</b>. Humbox writes chords, a bassline and drums that fit your melody. Can't beatbox? <b>Add beat</b> gives you a drum loop in one tap.</p><div class="btns"><button class="primary" data-act="finish">Start playing</button></div>`;
 }
 async function wizardClick(act) {
   const st = WSTEPS[wiz];
@@ -571,6 +622,7 @@ $('#barsSeg').addEventListener('click', e => { const b = e.target.closest('butto
   if (L.layers.length) { toast('Clear the loop (Undo all layers) to change its length.'); return; } S.bars = v; save(); renderTop(); });
 $('#layers').addEventListener('click', e => { const b = e.target.closest('.layer'); if (!b) return; const l = L.layers.find(x => x.id === +b.dataset.l); if (!l) return; l.muted = !l.muted; if (l.muted) l.player.allOff(); renderLayers(); });
 $('#undoBtn').onclick = () => { const l = L.layers.pop(); if (l) l.player.allOff(); if (!L.layers.length && L.playing && !L.rec) stopLoop(); renderLayers(); renderTop(); };
+$('#beatBtn').onclick = () => openBand(true); $('#bandBtn').onclick = () => openBand(false);
 $('#exportBtn').onclick = exportMidi; $('#bounceBtn').onclick = bounce;
 $('#wheel').addEventListener('click', e => { const r = wheel.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2, R = Math.min(r.width, r.height) / 2; const d = Math.hypot(x, y); if (d < R * .6 || d > R) return;
   let a = Math.atan2(y, x) + Math.PI / 2; if (a < 0) a += Math.PI * 2; const i = Math.round(a / (Math.PI / 6)) % 12, pc = (S.key + i) % 12; if (!SCALES[S.scale].includes(i)) return;
@@ -578,10 +630,10 @@ $('#wheel').addEventListener('click', e => { const r = wheel.getBoundingClientRe
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetKind && sheetKind !== 'wizard') closeSheet(); if (e.target.tagName === 'INPUT') return; if (e.code === 'Space' && !sheetKind) { e.preventDefault(); onPlayBtn(); } if (e.key === 'r' && !sheetKind) onRecBtn(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) liveAllOff(); else if (ac && ac.state !== 'running') ac.resume(); });
 
-function renderAll() { renderTop(); renderPads(); renderInst(); renderPitch(); renderMeters(); renderLayers(); }
+function renderAll() { document.body.classList.toggle('easy', !S.pro); renderTop(); renderPads(); renderInst(); renderPitch(); renderMeters(); renderLayers(); }
 renderAll(); requestAnimationFrame(frame);
 if (!window.isSecureContext) toast('Open Humbox over https (or localhost) so the mic can work.', 6000);
 if (!S.setup) openSheet('wizard');
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
-window.humbox = { S, L, get UI() { return UI; }, buildMidi, chordFor, startAudio, TS };
+window.humbox = { makeBand, openBand, melodyNotes, get keyLock() { return keyLock; }, S, L, get UI() { return UI; }, buildMidi, chordFor, startAudio, TS };
 })();
