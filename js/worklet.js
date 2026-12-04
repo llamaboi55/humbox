@@ -82,11 +82,11 @@ class Humbox extends AudioWorkletProcessor {
     super();
     this.raw = new Float32Array(RAW); this.t = 0;                 // t = total input samples written
     this.ds = new Float32Array(DSL); this.dt = 0; this.aa1 = biquadLP(DSR * 0.38, 0.5412); this.aa2 = biquadLP(DSR * 0.38, 1.3066); this.dph = 0;
-    this.prevX = 0; this.slowBB = 1e-9; this.slowHF = 1e-9; this.armed = true; this.lastOn = -1e9; this.onPeak = 0;
+    this.prevX = 0; this.quietMs = 0; this.slowBB = 1e-9; this.slowHF = 1e-9; this.armed = true; this.lastOn = -1e9; this.onPeak = 0;
     this.envDb = -120; this.envSm = 0;
     this.pend = null; this.trainPad = null;
     this.models = {}; this.sets = Array.from({ length: 9 }, () => []); this.padPeak = new Array(9).fill(null);
-    this.p = { mode: 'both', gate: -50, sens: 0.5, strict: 0.5, win: 12, trigHold: 90, pads: [], internal: true, drumVol: 0.9,
+    this.p = { mode: 'both', gate: -50, sens: 0.65, strict: 0.5, win: 12, trigHold: 90, pads: [], internal: true, drumVol: 0.9,
       key: 0, scale: [0, 2, 4, 5, 7, 9, 11], mute: [], lo: 24, hi: 108, transpose: 0, clar: 0.75, stick: 0.4, release: 40,
       bend: 'off', bendRange: 2, retrig: true, monitor: 0 };
     // pitch / note state
@@ -151,15 +151,22 @@ class Humbox extends AudioWorkletProcessor {
     }
     this.prevX = px; this.t += n; ebb /= n; ehf /= n;
     const lvl = db(ebb), floor = Math.pow(10, p.gate / 10);
-    this.envDb = lvl;
+    this.envDb = lvl; this.pkMax = Math.max(this.pkMax || -120, lvl);
 
     // ---- onset detection: fast energy vs slow envelope, broadband and high-passed (percussive) ----
-    const T = Math.pow(10, (13 - p.sens * 8) / 10);           // 13 dB .. 5 dB rise
-    const rBB = ebb / (this.slowBB + floor), rHF = ehf / (this.slowHF + floor * 0.1);
-    const nowMs = this.t / SR * 1000;
+    // a deliberate sound while training gets an easier threshold than live play
+    const T = Math.pow(10, (this.trainPad !== null ? 5 : 12 - p.sens * 7) / 10);   // live: 12 dB .. 5 dB rise
+    const fl = floor * 0.06;                                    // ratio floor ~12 dB under the gate so quiet mics still register
+    const rBB = ebb / (this.slowBB + fl), rHF = ehf / (this.slowHF + fl * 0.1);
+    const nowMs = this.t / SR * 1000, pkDb = 20 * Math.log10(peak + 1e-9);
     if (!this.armed && (ebb < this.onPeak * 0.25 || nowMs - this.lastOn > 160)) this.armed = true;
+    const loudEnough = lvl > p.gate + 3 || pkDb > p.gate + 14;
+    const fromSilence = this.quietMs >= 30 && lvl > p.gate + 2 && rBB > 2;     // any clear sound after a gap counts
     let onset = false;
-    if (this.armed && lvl > p.gate + 4 && (rBB > T || rHF > T * 1.6) && nowMs - this.lastOn > 45) { onset = true; this.armed = false; this.lastOn = nowMs; this.onPeak = ebb; }
+    const singing = p.mode === 'both' && this.trainPad === null && this.note >= 0 && this.vN > 8; // one mouth: mid-note, only a much sharper sound is a drum
+    const Tn = singing ? T * 4 : T;
+    if (this.armed && nowMs - this.lastOn > 45 && ((loudEnough && (rBB > Tn || rHF > Tn * 1.6)) || (fromSilence && !singing))) { onset = true; this.armed = false; this.lastOn = nowMs; this.onPeak = ebb; }
+    if (lvl < p.gate) this.quietMs += n / SR * 1000; else this.quietMs = 0;
     if (!this.armed) this.onPeak = Math.max(this.onPeak, ebb);
     const aS = 1 - Math.exp(-n / (SR * 0.06)); this.slowBB += (ebb - this.slowBB) * aS; this.slowHF += (ehf - this.slowHF) * aS;
 
@@ -175,8 +182,12 @@ class Humbox extends AudioWorkletProcessor {
     if (this.pend) {
       const pd = this.pend, have = this.t - pd.start; pd.peak = Math.max(pd.peak, peak);
       const needFire = Math.round(p.win * SR / 1000), needAll = Math.round(23 * SR / 1000);
+      pd.lvlMax = Math.max(pd.lvlMax || -120, lvl);
       if (!pd.fired && this.trainPad === null && have >= needFire) { pd.fired = true; this.resolveTrigger(pd, onset); }
-      if (this.trainPad !== null && have >= needAll) { this.captureTraining(pd); this.pend = null; }
+      if (pd.defer) { // tonal onset in Both mode: a drum dies away, singing keeps going
+        if (this.t >= pd.defer.at) { const sustained = lvl > pd.lvlMax - 8 && this.lastClar > 0.75; this.pend = null;
+          if (!sustained) this.fireTrig(pd.defer.cls, pd.defer.vel, pd); else if (this.note >= 0 && p.retrig) this.retrigger(lvl); }
+      } else if (this.trainPad !== null && have >= needAll) { this.captureTraining(pd); this.pend = null; }
       else if (pd.fired && this.trainPad === null) this.pend = null;
     } else if (onset && !trigOn && this.note >= 0 && p.retrig) this.retrigger(lvl);
 
@@ -228,18 +239,23 @@ class Humbox extends AudioWorkletProcessor {
     let cls;
     if (m) cls = knn(m, F.v, p.strict).cls;
     else { // untrained: tone-based kick / snare / hat, and keep sung notes out in Both mode
-      if (p.mode === 'both' && F.periodic > 0.75 && F.flat < 0.15) cls = -1;
+      if (p.mode === 'both' && F.periodic > 0.6 && F.flat < 0.2) cls = -1;
       else cls = (F.low > 0.25 || F.cen < 900) && F.flat < 0.3 ? 0 : (F.cen > 3800 || F.flat > 0.38) ? 2 : 1;
     }
     if (cls >= 0 && cls < NPAD) {
       const pad = p.pads[cls] || {}, ref = this.padPeak[cls];
       let vel = pad.fixedVel ? 110 : ref != null ? 100 * Math.pow(10, (F.peakDb - ref) / 20 * 0.9) : 127 * Math.pow(clamp((F.peakDb - (p.gate + 6)) / (-4 - (p.gate + 6)), 0.04, 1), 0.7);
       vel = clamp(Math.round(vel), 8, 127);
-      if (p.internal && pad.slot) this.playSlot(pad.slot, vel);
-      this.emit({ type: 'trig', pad: cls, vel, ago: (this.t - pd.start - 48) / SR });
-      this.blockUntil = this.t + Math.round(p.trigHold * SR / 1000); this.gapSeen = false;
-      if (this.note >= 0 && this.vN < 6) this.endNote();
+      if (p.mode === 'both' && F.periodic > 0.6) { pd.defer = { cls, vel, at: this.t + Math.round(0.045 * SR) }; return; }
+      this.fireTrig(cls, vel, pd);
     } else if (this.note >= 0 && p.retrig && (p.mode === 'both' || p.mode === 'pitch')) this.retrigger(this.envDb);
+  }
+  fireTrig(cls, vel, pd) {
+    const p = this.p, pad = p.pads[cls] || {};
+    if (p.internal && pad.slot) this.playSlot(pad.slot, vel);
+    this.emit({ type: 'trig', pad: cls, vel, ago: (this.t - pd.start - 48) / SR });
+    this.blockUntil = this.t + Math.round(p.trigHold * SR / 1000); this.gapSeen = false;
+    if (this.note >= 0 && this.vN < 6) this.endNote();
   }
   captureTraining(pd) {
     const f = {}; let peakDb = -120;
@@ -358,7 +374,8 @@ class Humbox extends AudioWorkletProcessor {
     const pit = this.mf != null ? clamp((this.mf - 36) / 48, 0, 1) : this.ccSm[4];
     const raw = [env, this.vowel[0], this.vowel[1], this.vowel[2], pit];
     for (let i = 0; i < 5; i++) this.ccSm[i] += (raw[i] - this.ccSm[i]) * 0.5;
-    this.emit({ type: 'ui', lvl, f: this.lastF, clar: this.lastClar, mf: this.mf, note: this.note, cc: this.ccSm.map(v => +v.toFixed(3)), training: this.trainPad });
+    const pk = this.pkMax; this.pkMax = -120;
+    this.emit({ type: 'ui', lvl, pk, f: this.lastF, clar: this.lastClar, mf: this.mf, note: this.note, cc: this.ccSm.map(v => +v.toFixed(3)), training: this.trainPad });
   }
 }
 registerProcessor('humbox', Humbox);

@@ -25,7 +25,7 @@ const ICON = {
   Bass: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3fe0c5" stroke-width="2" stroke-linecap="round"><path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/></svg>',
   Synth: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3fe0c5" stroke-width="2" stroke-linejoin="round"><path d="M3 17V7l5 10V7l5 10V7l5 10V7"/></svg>',
 };
-const DEF = { v: 2, setup: false, pro: false, autoKey: true, bandStyle: 'pop', trigOn: true, pitchOn: true, gain: 1.5, gate: -52, sens: 0.5, strict: 0.5, win: 12, trigHold: 90,
+const DEF = { v: 3, setup: false, pro: false, autoKey: true, bandStyle: 'pop', trigOn: true, pitchOn: true, gain: 1.5, gate: -52, sens: 0.65, strict: 0.5, win: 12, trigHold: 90,
   key: 0, scale: 'Major', mute: [], octave: 0, lo: 28, hi: 100, clar: 0.75, stick: 0.4, release: 40, bend: 'off', bendRange: 2, retrig: true,
   chords: false, chordType: 'triad', voicing: 'close', bass: false, inst: 'piano', kit: 'TR-808', instVol: 0.9, drumVol: 0.9, rev: 0.22, del: 0, internal: true, monitor: 0,
   pads: [['Kick', 'kick', 36], ['Snare', 'snare', 38], ['Hi-hat', 'hhc', 42], ['Open hat', 'hho', 46], ['Clap', 'clap', 39], ['Tom', 'tomlo', 45], ['Rim', 'rim', 37], ['Crash', 'crash', 49]].map(([name, slot, note]) => ({ name, slot, note, fixedVel: false })),
@@ -33,6 +33,7 @@ const DEF = { v: 2, setup: false, pro: false, autoKey: true, bandStyle: 'pop', t
   midiOut: '', pitchCh: 1, drumCh: 10, bpm: 90, bars: 2, metro: true, countIn: true, quant: true, latency: 10 };
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
 let S = Object.assign(structuredClone(DEF), store.get('humbox2.s') || {});
+if (S.v < 3) { S.v = 3; S.sens = 0.65; S.gate = Math.min(S.gate, -48); }
 let TS = store.get('humbox2.t'); if (!Array.isArray(TS) || TS.length !== 9) TS = Array.from({ length: 9 }, () => []);
 let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { store.set('humbox2.s', S); store.set('humbox2.t', TS); }, 250); };
 const toastEl = $('#toast'); let toastT; function toast(msg, ms = 2600) { toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => toastEl.hidden = true, ms); }
@@ -45,7 +46,7 @@ async function buildContext() {
   ac = new AC({ latencyHint: 'interactive' });              // created after the mic opens: avoids iPad Safari's sample-rate distortion bug
   if (ac.state !== 'running') await ac.resume();
   if (!ac.audioWorklet) throw new Error('This browser has no AudioWorklet. Update iPadOS/Safari or use Chrome.');
-  await ac.audioWorklet.addModule('js/worklet.js?v=3');
+  await ac.audioWorklet.addModule('js/worklet.js?v=4');
   node = new AudioWorkletNode(ac, 'humbox', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
   inGain = ac.createGain(); inGain.gain.value = S.gain; inGain.connect(node);
   comp = ac.createDynamicsCompressor(); comp.threshold.value = -9; comp.knee.value = 8; comp.ratio.value = 5; comp.attack.value = 0.002; comp.release.value = 0.15;
@@ -147,13 +148,14 @@ function ccOut(vals) {
 }
 
 /* ================= worklet events ================= */
+let lvlHist = [];
 let UI = { lvl: -120, f: 0, clar: 0, mf: null, note: -1, cc: [0, 0, 0, 0, 0] }, training = null, lastEval = null;
 function onWorklet(m) {
   if (m.type === 'eval') { lastEval = m.res; renderPads(); if (sheetKind === 'pad') renderSheet(); return; }
   if (m.type !== 'ev') return;
   for (const e of m.ev) {
     switch (e.type) {
-      case 'ui': UI = e; if (S.pro) ccOut(e.cc);
+      case 'ui': UI = e; if (training && training.pad === 8 && e.clar > 0.7 && e.lvl > S.gate) voiceLv.push(e.lvl); lvlHist.push(e.pk ?? e.lvl); if (lvlHist.length > 150) lvlHist.shift(); if (S.pro) ccOut(e.cc);
         if (listeningForKey() && S.pitchOn && e.mf != null && e.clar > 0.8) { akHist[((Math.round(e.mf) % 12) + 12) % 12]++; if (++akN >= 220) { const k = HBBand.detectKey([...akHist].map((d, n) => ({ n, d }))); lockKey(k.key, k.minor, 'notes now snap to it'); } } if (keyDet && e.mf != null && e.clar > 0.8) keyHist[((Math.round(e.mf - S.octave * 12) % 12) + 12) % 12] += 1; wizTick(); break;
       case 'trig': onTrig(e.pad, e.vel, e.at); break;
       case 'on': liveNoteOn(e.note, e.vel, !!e.legato, e.at ?? e.time); break;
@@ -167,15 +169,35 @@ function onWorklet(m) {
 /* ================= training ================= */
 function startTrain(pad, need = 12, keep = false) {
   if (!micOn) { toast('Start the mic first.'); return false; }
-  if (!keep) TS[pad] = []; training = { pad, need, got: 0 }; liveAllOff();
+  if (!keep) TS[pad] = []; training = { pad, need, got: 0, since: performance.now() }; if (pad === 8) voiceLv = []; liveAllOff();
   node.port.postMessage({ type: 'train', pad }); renderPads(); return true;
 }
-function stopTrain() { if (!training) return; training = null; node.port.postMessage({ type: 'train', pad: null }); sendTrain(); save(); node.port.postMessage({ type: 'eval' }); renderPads(); if (sheetKind) renderSheet(); }
+function stopTrain() { if (!training) return; const was = training.pad; training = null; if (was === 8) adaptToVoice(); node.port.postMessage({ type: 'train', pad: null }); sendTrain(); save(); node.port.postMessage({ type: 'eval' }); renderPads(); if (sheetKind) renderSheet(); }
+let voiceLv = [];
+function adaptToVoice() { // after the singing step: boost a quiet mic and keep the gate well under the voice
+  if (voiceLv.length < 20) { voiceLv = []; return; } const v = [...voiceLv].sort((a, b) => a - b); voiceLv = [];
+  const typ = v[Math.floor(v.length * .6)], low = v[Math.floor(v.length * .2)]; let up = 0, msg = '';
+  if (typ < -34 && S.gain < 8) { const ng = clamp(S.gain * Math.pow(10, (-27 - typ) / 20), S.gain, 8); up = 20 * Math.log10(ng / S.gain); S.gain = Math.round(ng * 10) / 10; S.gate = clamp(Math.round(S.gate + up), -78, -38); msg = `Your mic is quiet, so I boosted it to ${S.gain}×.`; }
+  if (S.gate > low + up - 8) S.gate = clamp(Math.round(low + up - 10), -78, -38);
+  save(); sendParams(); applySound(); if (msg) toast(msg, 3500);
+}
 function onSample(e) {
   if (!training || e.pad !== training.pad) return;
   TS[e.pad].push({ f: e.f, peakDb: e.peakDb }); if (TS[e.pad].length > 16) TS[e.pad].shift(); training.got++;
   if (e.pad < 8) { padHit[e.pad] = performance.now(); padVel[e.pad] = 100; }
   if (training.got >= training.need) stopTrain(); else { renderPads(); if (sheetKind) renderSheet(); }
+}
+function trainMeter() {
+  const gx = clamp((S.gate + 80) / 80 * 100, 0, 100);
+  return `<div class="wlevel" style="position:relative"><i id="wlvl"></i><b style="position:absolute;top:0;bottom:0;left:${gx}%;width:2px;background:#fff9" title="noise gate"></b></div><p class="small" id="whint" style="min-height:20px;margin:0 0 6px"></p>`;
+}
+function hintText() {
+  if (!training) return '';
+  const recent = lvlHist.slice(-60), pk = recent.length ? Math.max(...recent) : -120, waited = performance.now() - training.since;
+  if (training.got > 0) return 'Got it. Keep going, with a short gap between each one.';
+  if (pk < S.gate) return waited > 2500 ? 'I can barely hear you. Move closer to the mic, or raise Mic boost in Settings.' : 'Go ahead, I\'m listening…';
+  if (pk < S.gate + 8 && waited > 3000) return 'A bit quiet. Get closer to the mic or make the sound sharper.';
+  return waited > 4000 ? 'Leave a short silent gap between sounds.' : 'Listening…';
 }
 function evalWarnings() {
   if (!lastEval) return [];
@@ -429,6 +451,7 @@ function frame() {
   document.querySelectorAll('.pad').forEach((p, i) => { const hit = now - padHit[i] < 120; p.classList.toggle('hit', hit || (training && training.pad === i)); const v = p.querySelector('.vel i'); if (v) v.style.width = (now - padHit[i] < 600 ? padVel[i] / 127 * 100 : 0) + '%'; });
   for (let i = 0; i < 5; i++) { const b = document.getElementById('mb' + i); if (b) b.style.height = (UI.cc[i] * 100) + '%'; }
   if (L.rec) { const r = $('#recBtn'), on = ac && ac.currentTime >= L.rec.start; r.classList.toggle('on', on); r.classList.toggle('wait', !on); }
+  const wl = document.getElementById('wlvl'); if (wl) wl.style.width = clamp(((UI.pk ?? UI.lvl) + 80) / 80 * 100, 0, 100) + '%'; const wh = document.getElementById('whint'); if (wh) { const t = hintText(); if (wh.textContent !== t) wh.textContent = t; }
   drawWheel(); drawRoll(); requestAnimationFrame(frame);
 }
 
@@ -462,7 +485,7 @@ function renderSheet() {
     const i = sheetArg, p = S.pads[i], n = TS[i].length, tr = training && training.pad === i, acc = lastEval && lastEval.per[i];
     h = head(esc(p.name)) + `<div class="row"><label>Name</label><input type="text" data-pn="${i}" value="${esc(p.name)}" maxlength="14" style="width:150px"></div>
       <h4>Train it with your voice</h4><p>Press record, then make ${SAY[p.slot] || 'your sound'} about 10 times with short gaps. Make them the way you'll really play them.</p>
-      <button class="big-rec ${tr ? 'on' : ''}" data-act="train">${tr ? 'Listening…<br>' + training.got + '/' + training.need : n ? 'Retrain' : 'Record'}</button>
+      ${trainMeter()}<button class="big-rec ${tr ? 'on' : ''}" data-act="train">${tr ? 'Listening…<br>' + training.got + '/' + training.need : n ? 'Retrain' : 'Record'}</button>
       <div class="samples">${Array.from({ length: 12 }, (_, k) => `<i class="${k < (tr ? training.got : n) ? 'f' : ''}"></i>`).join('')}</div>
       <p style="text-align:center">${n ? `${n} samples saved` : 'Untrained'}${acc ? ` · recognised correctly ${Math.round(acc[0] / acc[1] * 100)}% of the time` : ''}</p>
       ${evalWarnings().filter(w => w.includes(p.name)).map(w => `<div class="warnbox">${esc(w)}</div>`).join('')}
@@ -563,7 +586,7 @@ async function connectMidi() {
 function autoGate(cb) {
   if (!micOn) { toast('Start the mic first.'); return; }
   toast('Stay quiet for 2 seconds…', 2200); const vals = [], id = setInterval(() => vals.push(UI.lvl), 30);
-  setTimeout(() => { clearInterval(id); vals.sort((a, b) => a - b); const p90 = vals[Math.floor(vals.length * .9)] ?? -70; S.gate = clamp(Math.round(p90 + 10), -80, -25); save(); sendParams(); if (sheetKind === 'settings') renderSheet(); toast(`Noise gate set to ${S.gate} dB`); cb && cb(); }, 2000);
+  setTimeout(() => { clearInterval(id); vals.sort((a, b) => a - b); const p50 = vals[Math.floor(vals.length * .5)] ?? -70; S.gate = clamp(Math.round(p50 + 6), -78, -38); save(); sendParams(); if (sheetKind === 'settings') renderSheet(); toast(`Noise gate set to ${S.gate} dB`); cb && cb(); }, 2000);
 }
 function setBpm(v) { S.bpm = clamp(v, 40, 220); save(); applySound(); renderTop(); }
 function afterPitchChange() { save(); sendParams(); liveAllOff(); renderPitch(); }
@@ -577,9 +600,9 @@ function wizardHTML() {
   if (st === 'welcome') return dots + `<h3>Make music with your voice</h3><p>Beatbox and Humbox plays real drums. Hum or sing and it plays instruments and chords in key. Then loop it all into a track.</p><div class="warnbox">🎧 Wear headphones. Sound from your speakers would get picked up by the mic.</div><div class="btns"><button class="primary" data-act="next">Get started</button><button data-act="skip">Skip setup</button></div>`;
   if (st === 'mic') return dots + `<h3>Allow the microphone</h3><p>Humbox listens on this device only. Nothing is uploaded.</p><div class="btns"><button class="primary" data-act="allow">Allow microphone</button><button data-act="skip">Skip</button></div>`;
   if (st === 'quiet') return dots + `<h3>Stay quiet for a moment</h3><p>This measures the noise in your room so Humbox ignores it.</p>${lvl}<div class="btns"><button class="primary" data-act="measure" ${wizState.measuring ? 'disabled' : ''}>${wizState.measuring ? 'Listening…' : 'Measure'}</button><button data-act="next">Skip</button></div>`;
-  if (st === 'sing') { const n = TS[8].length; return dots + `<h3>Hum or sing a few notes</h3><p>Sing anything for a few seconds: a few different notes and words. This teaches Humbox that singing isn't a drum.</p>${lvl}<div class="samples">${Array.from({ length: 8 }, (_, k) => `<i class="${k < n ? 'f' : ''}"></i>`).join('')}</div><div class="btns"><button class="primary" data-act="singgo" ${training ? 'disabled' : ''}>${training ? 'Listening…' : n ? 'Again' : 'Start'}</button><button data-act="next">${n ? 'Next' : 'Skip'}</button></div>`; }
+  if (st === 'sing') { const n = TS[8].length; return dots + `<h3>Hum or sing a few notes</h3><p>Sing anything for a few seconds: a few different notes and words. This teaches Humbox that singing isn't a drum.</p>${trainMeter()}<div class="samples">${Array.from({ length: 8 }, (_, k) => `<i class="${k < n ? 'f' : ''}"></i>`).join('')}</div><div class="btns"><button class="primary" data-act="singgo" ${training ? 'disabled' : ''}>${training ? 'Listening…' : n ? 'Again' : 'Start'}</button><button data-act="next">${n ? 'Next' : 'Skip'}</button></div>`; }
   if (['kick', 'snare', 'hhc'].includes(st)) { let pi = S.pads.findIndex(p => p.slot === st); if (pi < 0) pi = ['kick', 'snare', 'hhc'].indexOf(st); const n = TS[pi].length, tr = training && training.pad === pi, nm = { kick: 'kick drum', snare: 'snare', hhc: 'hi-hat' }[st];
-    return dots + `<h3>Your ${nm} sound</h3><p>Press record, then say ${SAY[st]} 8 times with short gaps.</p><button class="big-rec ${tr ? 'on' : ''}" data-act="wtrain">${tr ? 'Listening…<br>' + training.got + '/8' : n ? 'Redo' : 'Record'}</button><div class="samples">${Array.from({ length: 8 }, (_, k) => `<i class="${k < (tr ? training.got : n) ? 'f' : ''}"></i>`).join('')}</div><div class="btns"><button class="primary" data-act="next">${n ? 'Next' : 'Skip'}</button></div>`; }
+    return dots + `<h3>Your ${nm} sound</h3><p>Press record, then say ${SAY[st]} 8 times with short gaps.</p>${trainMeter()}<button class="big-rec ${tr ? 'on' : ''}" data-act="wtrain">${tr ? 'Listening…<br>' + training.got + '/8' : n ? 'Redo' : 'Record'}</button><div class="samples">${Array.from({ length: 8 }, (_, k) => `<i class="${k < (tr ? training.got : n) ? 'f' : ''}"></i>`).join('')}</div><div class="btns"><button class="primary" data-act="next">${n ? 'Next' : 'Skip'}</button></div>`; }
   return dots + `<h3>You're set</h3><p><b>No instrument needed.</b> Hum a tune and it plays on any instrument, in key. Humbox finds your key on its own.</p><p>To make a song: tap <b>●</b> and hum a melody loop, then tap <b>Add band</b>. Humbox writes chords, a bassline and drums that fit your melody. Can't beatbox? <b>Add beat</b> gives you a drum loop in one tap.</p><div class="btns"><button class="primary" data-act="finish">Start playing</button></div>`;
 }
 async function wizardClick(act) {
